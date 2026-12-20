@@ -164,6 +164,30 @@ class DynamoStore:
             ExpressionAttributeValues=vals,
         )
 
+    def update_trip_contract(
+        self,
+        trip_id: str,
+        privacy_quiet_mode: bool,
+        family_auto_notify: bool,
+        watch_until_ist: str | None = None,
+        contract_note: str | None = None,
+    ) -> dict[str, Any]:
+        """Persist a bounded Fog-Watch Sleep Contract driving live Cedar entity attributes."""
+        extra: dict[str, Any] = {
+            "privacy_quiet_mode": bool(privacy_quiet_mode),
+            "family_auto_notify": bool(family_auto_notify),
+            "contract_active": True,
+        }
+        if watch_until_ist is not None:
+            extra["watch_until_ist"] = str(watch_until_ist).strip()[:32]
+        if contract_note is not None:
+            extra["contract_note"] = str(contract_note).strip()[:160]
+        self.update_trip_state(trip_id, extra_updates=extra)
+        updated = self.get_trip(trip_id)
+        if updated is not None:
+            return updated
+        return {"trip_id": trip_id, **extra}
+
     def acquire_rescue_lock(self, trip_id: str, rescue_id: str) -> bool:
         """Atomic conditional write preventing duplicate concurrent Step Functions executions."""
         from botocore.exceptions import ClientError  # type: ignore[import-untyped]

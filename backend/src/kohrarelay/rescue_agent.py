@@ -553,6 +553,12 @@ def build_rescue_plan(
         )
 
     verified_options = filter_alternates(hub_code, destination, mobility, limit=3)
+    p_miss_pct = round(float(risk.get("p_miss", 0.0)) * 100.0, 1)
+    base_trace: list[dict[str, Any]] = [
+        {"step": "Risk Engine", "status": "ok", "detail": f"p_miss={p_miss_pct}% -> {risk_state}"},
+        {"step": "Cedar Guard", "status": "allow", "detail": f"lookup_alternates {decision['decision']}"},
+        {"step": "Tool: alternates", "status": "ok", "detail": f"{len(verified_options)} verified options"},
+    ]
 
     last_error = "strands_agents_unavailable"
     try:
@@ -632,6 +638,11 @@ def build_rescue_plan(
                     fallback["telemetry"] = _build_telemetry(
                         started_perf, model_id, in_tokens, out_tokens, is_fallback=True
                     )
+                    fallback["trace"] = [
+                        *base_trace,
+                        {"step": "Verifier", "status": "rejected", "detail": f"rejected {len(verification['unverified_tokens'])} unverified"},
+                        {"step": "Model/Fallback", "status": "fallback", "detail": "deterministic_fallback_unverified_output", "ms": fallback["telemetry"]["latency_ms"]},
+                    ]
                     return fallback
 
                 parsed = _enrich_plan(parsed, trip, risk, fog, verified_options)
@@ -642,6 +653,11 @@ def build_rescue_plan(
                 parsed["telemetry"] = _build_telemetry(
                     started_perf, model_id, in_tokens, out_tokens, is_fallback=False
                 )
+                parsed["trace"] = [
+                    *base_trace,
+                    {"step": "Verifier", "status": "ok" if final_check["numbers_verified"] else "warn", "detail": final_check["verified_facts_label"]},
+                    {"step": "Model/Fallback", "status": "ok", "detail": label, "ms": parsed["telemetry"]["latency_ms"]},
+                ]
                 return parsed
             except Exception as exc:
                 last_error = f"{model_id}: {type(exc).__name__}: {exc}"
@@ -658,4 +674,9 @@ def build_rescue_plan(
     fallback["telemetry"] = _build_telemetry(
         started_perf, None, None, None, is_fallback=True
     )
+    fallback["trace"] = [
+        *base_trace,
+        {"step": "Verifier", "status": "ok" if verification["numbers_verified"] else "warn", "detail": verification["verified_facts_label"]},
+        {"step": "Model/Fallback", "status": "fallback", "detail": "deterministic_fallback_bedrock_unavailable", "ms": fallback["telemetry"]["latency_ms"]},
+    ]
     return fallback

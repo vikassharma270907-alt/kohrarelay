@@ -14,18 +14,52 @@ import {
   Loader2,
   MapPin,
   Cpu,
+  TrainFront,
+  Car,
 } from 'lucide-react';
-import type { RescueRecord } from '../lib/types';
+import type { RescueRecord, TraceStep } from '../lib/types';
 import { buildSmsDigest, buildWhatsAppShareText, saveOfflineReceipt } from '../lib/localMath';
 
 interface Props {
   tripId?: string;
   hubCode?: string;
+  visibilityM?: number | null;
   rescue: RescueRecord | null;
   onAcknowledge: (optionId: string) => void;
   busy?: boolean;
   readOnly?: boolean;
 }
+
+function getFogRoadFactor(visibilityM: number): number {
+  if (visibilityM <= 50) return 2.1;
+  if (visibilityM <= 200) return 1.7;
+  if (visibilityM <= 500) return 1.35;
+  if (visibilityM <= 1000) return 1.15;
+  return 1.0;
+}
+
+function computeNcrMetroVsCab(visibilityM: number) {
+  const vis = Math.max(0, Math.round(visibilityM));
+  const factor = getFogRoadFactor(vis);
+  const routes = [
+    { hub: 'DLI', label: 'Old Delhi (DLI)', line: 'Yellow Line Metro', metroMin: 14, baseCabMin: 18 },
+    { hub: 'ISBT', label: 'Kashmere Gate ISBT', line: 'Yellow Line Metro', metroMin: 16, baseCabMin: 21 },
+    { hub: 'NZM', label: 'Nizamuddin (NZM)', line: 'Violet/Pink Metro', metroMin: 26, baseCabMin: 30 },
+  ].map((r) => {
+    const cabMin = Math.round(r.baseCabMin * factor);
+    return { ...r, cabMin, savedMin: cabMin - r.metroMin };
+  });
+  return { vis, factor, routes };
+}
+
+const TRACE_STATUS_CLS: Record<string, string> = {
+  OK: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+  ALLOW: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+  PASS: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+  FALLBACK: 'bg-amber-50 border-amber-300 text-amber-950',
+  DENY: 'bg-red-50 border-red-300 text-red-900',
+  ERROR: 'bg-red-50 border-red-300 text-red-900',
+};
 
 const FEASIBILITY_STYLE: Record<string, string> = {
   MAKEABLE: 'bg-emerald-100 text-emerald-900 border-emerald-300',
@@ -36,6 +70,7 @@ const FEASIBILITY_STYLE: Record<string, string> = {
 export const RescuePlanCard: React.FC<Props> = ({
   tripId,
   hubCode = 'NDLS',
+  visibilityM = null,
   rescue,
   onAcknowledge,
   busy,
@@ -203,6 +238,33 @@ export const RescuePlanCard: React.FC<Props> = ({
           : `$${telEstCostUsd.toFixed(2)}`
         : null;
 
+  const traceSteps: TraceStep[] =
+    plan.trace && plan.trace.length > 0
+      ? plan.trace
+      : [
+          { step: 'Risk Engine', status: 'OK' },
+          { step: 'Cedar Guard', status: 'ALLOW' },
+          { step: `Tool: alternates (${rankedOptions.length})`, status: 'OK' },
+          {
+            step: plan.numbers_verified === false ? 'Verifier FLAG' : 'Verifier OK',
+            status: plan.numbers_verified === false ? 'FALLBACK' : 'PASS',
+            detail: plan.verified_facts_label,
+          },
+          {
+            step: isFallback ? 'Fallback Plan' : `Model (${telModelLabel})`,
+            status: isFallback ? 'FALLBACK' : 'OK',
+          },
+          {
+            step:
+              rescue.audio_url_en || rescue.audio_url_hi ? 'Polly Kajal MP3' : 'Polly Preview',
+            status: rescue.audio_url_en || rescue.audio_url_hi ? 'OK' : 'FALLBACK',
+          },
+        ];
+
+  const effectiveVis = typeof visibilityM === 'number' ? visibilityM : 240;
+  const ncrTransfer = computeNcrMetroVsCab(effectiveVis);
+  const showNcrCalc = hubCode === 'NDLS' || hubCode === 'NZM' || hubCode === 'DLI';
+
   const speakBrowserFallback = (text: string, lang: 'en' | 'hi') => {
     if (!('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
@@ -331,6 +393,35 @@ export const RescuePlanCard: React.FC<Props> = ({
             )}
           </div>
         )}
+
+        {/* Horizontal Strands Step-by-Step Trace Pill Strip */}
+        <div
+          aria-label="Strands rescue workflow execution trace"
+          className="flex items-center gap-1.5 overflow-x-auto pb-1 thin-scroll"
+        >
+          {traceSteps.map((st, idx) => {
+            const cls =
+              TRACE_STATUS_CLS[(st.status || 'OK').toUpperCase()] ||
+              'bg-slate-100 border-slate-300 text-slate-800';
+            return (
+              <React.Fragment key={`${st.step}-${idx}`}>
+                <span
+                  title={st.detail || st.step}
+                  className={`shrink-0 inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded-full border ${cls}`}
+                >
+                  <span>{st.step}</span>
+                  <span className="opacity-75">[{st.status}]</span>
+                  {typeof st.ms === 'number' && <span className="opacity-70">{Math.round(st.ms)}ms</span>}
+                </span>
+                {idx < traceSteps.length - 1 && (
+                  <span aria-hidden="true" className="text-slate-400 text-xs shrink-0">
+                    →
+                  </span>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
 
         {isFallback && (
           <div className="flex items-start gap-2 rounded-lg bg-amber-50 border border-amber-300 p-2.5 text-xs text-amber-950">
@@ -527,6 +618,51 @@ export const RescuePlanCard: React.FC<Props> = ({
           </div>
           )}
         </div>
+
+        {/* Delhi-NCR Metro (Fog-Immune) vs Cab (Fog-Penalized) Transfer Calculator */}
+        {showNcrCalc && (
+          <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-950">
+                <TrainFront className="w-3.5 h-3.5 text-sky-700" />
+                NCR Cross-Station: Metro (Fog-Immune) vs Cab
+              </div>
+              <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded bg-white border border-sky-300 text-sky-900">
+                vis {ncrTransfer.vis}m · cab ×{ncrTransfer.factor.toFixed(2)}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {ncrTransfer.routes.map((r) => (
+                <div
+                  key={r.hub}
+                  className="rounded-md bg-white border border-sky-200 p-2 text-[11px] space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-bold text-slate-900">{r.label}</span>
+                    {r.savedMin > 0 && (
+                      <span className="font-mono text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 shrink-0">
+                        +{r.savedMin}m saved
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-slate-600">{r.line}</div>
+                  <div className="flex items-center justify-between font-mono text-[10px] pt-0.5">
+                    <span className="inline-flex items-center gap-1 font-bold text-emerald-800">
+                      <TrainFront className="w-3 h-3" /> {r.metroMin}m
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-red-800">
+                      <Car className="w-3 h-3" /> {r.cabMin}m
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="text-[10px] text-sky-900/80">
+              Illustrative Delhi-NCR travel heuristic from NDLS comparing fog-immune Metro vs
+              surface road cab/auto inflated by IMD visibility penalty. Check live DMRC status.
+            </p>
+          </div>
+        )}
 
         {/* Passenger Acknowledge Button */}
         {!readOnly &&

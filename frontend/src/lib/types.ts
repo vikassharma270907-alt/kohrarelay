@@ -180,6 +180,13 @@ export interface AlternateService {
   gate_hint?: string;
 }
 
+export interface TraceStep {
+  step: string;
+  status: string;
+  detail?: string;
+  ms?: number | null;
+}
+
 export interface RescueTelemetry {
   latency_ms?: number | null;
   input_tokens?: number | null;
@@ -209,6 +216,7 @@ export interface RescuePlan {
   tdr_advisory?: TdrAdvisory;
   alert_expiry?: AlertExpiry;
   telemetry?: RescueTelemetry;
+  trace?: TraceStep[];
   latency_ms?: number | null;
   input_tokens?: number | null;
   output_tokens?: number | null;
@@ -268,6 +276,9 @@ export interface TripRecord {
   family_email?: string;
   privacy_quiet_mode: boolean;
   family_auto_notify: boolean;
+  watch_until_ist?: string;
+  contract_active?: boolean;
+  contract_note?: string;
   trip_active: boolean;
   risk_state: RiskState;
   active_rescue_id?: string;

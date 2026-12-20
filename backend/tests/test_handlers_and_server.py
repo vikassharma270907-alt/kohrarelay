@@ -900,3 +900,93 @@ def test_sfn_failsafe_broadcast_persists_status_and_audit_and_survives_ddb_error
     assert out_ddb_down["audit_persisted"] is False
     fake_sns.assert_called_once()
     fake_evt.assert_called_once()
+
+
+def test_api_contract_endpoint_updates_trip_and_flips_cedar_preview(monkeypatch: pytest.MonkeyPatch) -> None:
+    trip_state: dict[str, Any] = {
+        "trip_id": "t-ctr",
+        "trip_active": True,
+        "privacy_quiet_mode": True,
+        "family_auto_notify": False,
+        "risk_state": "GREEN",
+    }
+    fake_store = MagicMock()
+    fake_store.get_trip.side_effect = lambda tid: dict(trip_state) if tid == "t-ctr" else None
+
+    def _upd_contract(tid: str, privacy_quiet_mode: bool, family_auto_notify: bool, watch_until_ist: str | None = None, contract_note: str | None = None) -> dict[str, Any]:
+        trip_state.update(
+            {
+                "privacy_quiet_mode": privacy_quiet_mode,
+                "family_auto_notify": family_auto_notify,
+                "watch_until_ist": watch_until_ist,
+                "contract_note": contract_note,
+                "contract_active": True,
+            }
+        )
+        return dict(trip_state)
+
+    fake_store.update_trip_contract.side_effect = _upd_contract
+    monkeypatch.setattr(api_handler, "DynamoStore", lambda: fake_store)
+    monkeypatch.setattr(api_handler, "publish_trip_event", lambda *a, **k: {"published": False})
+
+    resp = api_handler.handler(
+        _api_event(
+            "POST",
+            "/trips/t-ctr/contract",
+            {
+                "privacy_quiet_mode": False,
+                "family_auto_notify": True,
+                "watch_until_ist": "04:00 IST",
+                "contract_note": "Auto-alert family if RED",
+            },
+            trip_id="t-ctr",
+        ),
+        None,
+    )
+    assert resp["statusCode"] == 200
+    body = json.loads(resp["body"])
+    assert body["contract_active"] is True
+    assert body["watch_until_ist"] == "04:00 IST"
+    assert body["policy_preview"]["share_pnr_in_green"] == "ALLOW"
+    assert body["policy_preview"]["escalate_family_in_red_before_timeout"] == "ALLOW"
+
+    # Re-enable quiet mode + disable auto-notify -> immediate Cedar DENY flip
+    resp2 = api_handler.handler(
+        _api_event(
+            "POST",
+            "/trips/t-ctr/contract",
+            {"privacy_quiet_mode": True, "family_auto_notify": False},
+            trip_id="t-ctr",
+        ),
+        None,
+    )
+    assert resp2["statusCode"] == 200
+    body2 = json.loads(resp2["body"])
+    assert body2["policy_preview"]["share_pnr_in_green"] == "DENY"
+    assert body2["policy_preview"]["escalate_family_in_red_before_timeout"] == "DENY"
+
+
+def test_local_server_contract_and_trace_strip(local_url: str) -> None:
+    r = requests.post(f"{local_url}/demo/replay-dec17", json={}, timeout=5)
+    assert r.status_code == 201
+    tid = r.json()["tripId"]
+
+    cr = requests.post(
+        f"{local_url}/trips/{tid}/contract",
+        json={"privacy_quiet_mode": False, "family_auto_notify": True, "watch_until_ist": "05:30 IST"},
+        timeout=5,
+    )
+    assert cr.status_code == 200
+    cb = cr.json()
+    assert cb["watch_until_ist"] == "05:30 IST"
+    assert cb["policy_preview"]["share_pnr_in_green"] == "ALLOW"
+    assert cb["policy_preview"]["escalate_family_in_red_before_timeout"] == "ALLOW"
+
+    # Trigger RED rescue and verify trace pill strip attached to plan_json
+    for s in (1, 2, 3):
+        sr = requests.post(f"{local_url}/trips/{tid}/step", json={"checkpoint_step": s}, timeout=5)
+        assert sr.status_code == 200
+    gr = requests.get(f"{local_url}/trips/{tid}", timeout=5)
+    trace = gr.json()["latest_rescue"]["plan_json"]["trace"]
+    steps = [t["step"] for t in trace]
+    assert steps == ["Risk Engine", "Cedar Guard", "Tool: alternates", "Verifier", "Model/Fallback", "Polly"]

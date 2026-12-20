@@ -145,3 +145,24 @@ export async function getPolicyMatrix(tripId: string): Promise<PolicyMatrixRespo
     method: 'GET',
   });
 }
+
+export async function updateTripContract(
+  tripId: string,
+  payload: {
+    privacy_quiet_mode: boolean;
+    family_auto_notify: boolean;
+    watch_until_ist?: string;
+    contract_note?: string;
+  },
+): Promise<{
+  tripId?: string;
+  privacy_quiet_mode: boolean;
+  family_auto_notify: boolean;
+  watch_until_ist?: string;
+  contract_active?: boolean;
+}> {
+  return requestJson(`/trips/${encodeURIComponent(tripId)}/contract`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}

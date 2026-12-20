@@ -4,7 +4,7 @@
 > **Region:** `ap-south-1` (Asia Pacific — Mumbai) · **Post-Hackathon Idle Cost:** `$0.00/month`  
 > **Live Demo Mode:** Zero-login **Dec 17 Fog Night Replay** (`BPL → NDLS → DDN` & `CNB → NDLS → UMB`)
 
-[![Pure Core Tests](https://img.shields.io/badge/pytest-50%2F50%20passing-10b981)](#4-local-quickstart--verification)
+[![Pure Core Tests](https://img.shields.io/badge/pytest-52%2F52%20passing-10b981)](#4-local-quickstart--verification)
 [![Backtest FNR](https://img.shields.io/badge/false--clear%20rate-18.8%25%20vs%2081.2%25-2563eb)](EVALUATION.md)
 [![AWS Region](https://img.shields.io/badge/AWS-ap--south--1%20Mumbai-2563eb)](ARCHITECTURE.md)
 [![Cedar Guard](https://img.shields.io/badge/AWS%20Cedar-fail--closed%206%20rules-dc2626)](ARCHITECTURE.md#2-model-proposes-code-decides--6-rule-fail-closed-cedar-boundary)
@@ -67,7 +67,7 @@ All risk math lives inside [`backend/src/kohrarelay/risk_engine.py`](backend/src
 
 Full Mermaid diagram, 10 forensic audit fixes (Before → After), 6-pillar Well-Architected delta, and rejected alternatives live in **[`ARCHITECTURE.md`](ARCHITECTURE.md)**.
 
-- **Edge & Realtime:** AWS Amplify Hosting · API Gateway HTTP API v2 (**9 routes**, `10 rps` / burst `20` throttle) · AppSync Events WebSocket (`ka` watchdog, 90d key)
+- **Edge & Realtime:** AWS Amplify Hosting · API Gateway HTTP API v2 (**10 routes**, `10 rps` / burst `20` throttle) · AppSync Events WebSocket (`ka` watchdog, 90d key)
 - **Compute & State:** EventBridge Scheduler (`rate 15m` via `GSI1`) · Lambda Python 3.12 ARM64 (zero reserved concurrency for fresh accounts) · DynamoDB Single-Table (`7d` TTL, conditional rescue lock)
 - **Orchestration & AI:** Step Functions Standard (`waitForTaskToken`, `90s` ack, explicit `resultPath`, durable `FAILSAFE` status/audit write before `CLOSED`) · AWS Cedar (`cedarpy 4.12.2`, 6 fail-closed rules) · Strands Agents + Amazon Bedrock (`global.amazon.nova-2-lite-v1:0` → `apac.amazon.nova-lite-v1:0` → deterministic fallback)
 - **Voice, Alerts & Ops:** Amazon Polly Neural Kajal (`en-IN` & `hi-IN`) · Private S3 Audio Vault (15m presigned URLs) · Amazon SNS · CloudWatch **`KohraRelay-Ops` 5-widget dashboard**
@@ -76,7 +76,7 @@ Full Mermaid diagram, 10 forensic audit fixes (Before → After), 6-pillar Well-
 
 ## 4. Local Quickstart & Verification
 
-### Pure Core, Cedar, Telemetry & Handler Tests (`50/50 passing`, Zero AWS Account Needed)
+### Pure Core, Cedar, Telemetry & Handler Tests (`52/52 passing`, Zero AWS Account Needed)
 ```bash
 py -3.12 -m venv backend/.venv
 backend/.venv/Scripts/python.exe -m pip install -r backend/requirements-dev.txt "cedarpy>=4.12.2"

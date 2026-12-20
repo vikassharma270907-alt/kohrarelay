@@ -622,6 +622,14 @@ class LocalHandler(BaseHTTPRequestHandler):
                                 "model_id": None,
                                 "is_fallback": True,
                             }
+                            plan["trace"] = [
+                                {"step": "Risk Engine", "status": "ok", "detail": f"p_miss={round(float(risk['p_miss']) * 100, 1)}% -> {hys['new_state']}"},
+                                {"step": "Cedar Guard", "status": "allow", "detail": "lookup_alternates ALLOW"},
+                                {"step": "Tool: alternates", "status": "ok", "detail": f"{len(options)} verified options"},
+                                {"step": "Verifier", "status": "ok" if verification["numbers_verified"] else "warn", "detail": verification["verified_facts_label"]},
+                                {"step": "Model/Fallback", "status": "fallback", "detail": "deterministic_fallback_bedrock_unavailable"},
+                                {"step": "Polly", "status": "skipped", "detail": "local_no_s3_bucket"},
+                            ]
                             c_dec = check_cedar_allowed(
                                 'Agent::"kohrarelay-planner"',
                                 'Action::"lookup_alternates"',
@@ -842,6 +850,77 @@ class LocalHandler(BaseHTTPRequestHandler):
                             "selected_option_id": opt_id,
                             "ack_note": ack_note,
                             "status": "ACKED",
+                        },
+                    )
+
+                if action == "contract":
+                    with _LOCK:
+                        trip = _TRIPS.get(trip_id)
+                        if not trip:
+                            return self._send(404, {"error": "trip_not_found"})
+                        privacy_quiet = _validate_bool(
+                            body, "privacy_quiet_mode", bool(trip.get("privacy_quiet_mode", True))
+                        )
+                        family_auto = _validate_bool(
+                            body, "family_auto_notify", bool(trip.get("family_auto_notify", False))
+                        )
+                        raw_watch = body.get("watch_until_ist")
+                        watch_until = (
+                            str(raw_watch).strip()[:32]
+                            if raw_watch is not None and str(raw_watch).strip()
+                            else str(trip.get("watch_until_ist") or "04:00 IST")
+                        )
+                        raw_note = body.get("contract_note")
+                        contract_note = str(raw_note).strip()[:160] if raw_note is not None else trip.get("contract_note")
+                        trip["privacy_quiet_mode"] = privacy_quiet
+                        trip["family_auto_notify"] = family_auto
+                        trip["watch_until_ist"] = watch_until
+                        trip["contract_active"] = True
+                        if contract_note is not None:
+                            trip["contract_note"] = contract_note
+                        trip_copy = copy.deepcopy(trip)
+                        _AUDITS[trip_id].insert(
+                            0,
+                            {
+                                "timestamp": _now_iso(),
+                                "principal": 'Passenger::"owner"',
+                                "action": 'Action::"update_trip_contract"',
+                                "decision": "ALLOW",
+                                "policy_ids": ["fog-watch-sleep-contract"],
+                                "reason": "CONTRACT_UPDATED",
+                                "context_snapshot": {
+                                    "privacy_quiet_mode": privacy_quiet,
+                                    "family_auto_notify": family_auto,
+                                    "watch_until_ist": watch_until,
+                                },
+                            },
+                        )
+                    pnr_green = check_cedar_allowed(
+                        'Agent::"kohrarelay-planner"',
+                        'Action::"share_pnr_details"',
+                        trip_copy,
+                        {"risk_state": "GREEN", "passenger_ack_timed_out": False},
+                    )
+                    fam_red = check_cedar_allowed(
+                        'Agent::"kohrarelay-planner"',
+                        'Action::"escalate_family_relay"',
+                        trip_copy,
+                        {"risk_state": "RED", "passenger_ack_timed_out": False},
+                    )
+                    return self._send(
+                        200,
+                        {
+                            "ok": True,
+                            "tripId": trip_id,
+                            "privacy_quiet_mode": privacy_quiet,
+                            "family_auto_notify": family_auto,
+                            "watch_until_ist": watch_until,
+                            "contract_active": True,
+                            "contract_note": contract_note,
+                            "policy_preview": {
+                                "share_pnr_in_green": pnr_green["decision"],
+                                "escalate_family_in_red_before_timeout": fam_red["decision"],
+                            },
                         },
                     )
 

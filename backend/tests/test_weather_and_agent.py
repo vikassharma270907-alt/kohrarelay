@@ -275,6 +275,13 @@ def test_rescue_plan_telemetry_fallback_and_bedrock_cost_receipt():
     assert tel["est_cost_usd"] == 0.0
     assert tel["model_id"] is None
     assert tel["is_fallback"] is True
+    assert [t["step"] for t in fb["trace"]] == [
+        "Risk Engine",
+        "Cedar Guard",
+        "Tool: alternates",
+        "Verifier",
+        "Model/Fallback",
+    ]
 
     # Audited pricing unit checks
     assert estimate_bedrock_cost_usd("global.amazon.nova-2-lite-v1:0", 1_000_000, 1_000_000, False) == 2.8

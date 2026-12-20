@@ -383,6 +383,11 @@ export class KohraRelayStack extends cdk.Stack {
       methods: [apigwv2.HttpMethod.POST],
       integration: apiIntegration,
     });
+    httpApi.addRoutes({
+      path: '/trips/{tripId}/contract',
+      methods: [apigwv2.HttpMethod.POST],
+      integration: apiIntegration,
+    });
 
     const defaultStage = httpApi.defaultStage?.node.defaultChild as apigwv2.CfnStage | undefined;
     if (defaultStage) {

@@ -115,6 +115,15 @@ def generate_rescue_plan_and_voice(event: dict[str, Any], context: Any) -> dict[
         risk_state=str(risk.get("state", "RED")),
         audit_writer=_write_audit,
     )
+    if isinstance(plan.get("trace"), list):
+        voice_status = str(voice.get("voice_status", "unknown"))
+        plan["trace"].append(
+            {
+                "step": "Polly",
+                "status": "ok" if "ready" in voice_status else ("warn" if "partial" in voice_status else "skipped"),
+                "detail": voice_status,
+            }
+        )
 
     store.update_rescue(
         trip_id,

@@ -8,7 +8,10 @@ import {
   Play,
   Square,
   Gauge,
+  Moon,
+  Shield,
 } from 'lucide-react';
+import { updateTripContract } from '../lib/api';
 import {
   CORRIDORS,
   type CorridorId,
@@ -71,6 +74,33 @@ export const TripCommand: React.FC<Props> = ({
   const [fogpassActive, setFogpassActive] = useState(latestPing?.fogpass_active ?? true);
   const [autoPlaying, setAutoPlaying] = useState(false);
 
+  // Bounded Fog-Watch Sleep Contract state (drives Cedar policies live)
+  const [quietMode, setQuietMode] = useState<boolean>(trip.privacy_quiet_mode);
+  const [autoEscalate, setAutoEscalate] = useState<boolean>(trip.family_auto_notify);
+  const [watchUntil, setWatchUntil] = useState<string>(trip.watch_until_ist || '04:00 IST');
+  const [contractSync, setContractSync] = useState<'idle' | 'saving' | 'api' | 'local'>('idle');
+
+  const applyContract = async (next: {
+    privacy_quiet_mode: boolean;
+    family_auto_notify: boolean;
+    watch_until_ist: string;
+  }) => {
+    setQuietMode(next.privacy_quiet_mode);
+    setAutoEscalate(next.family_auto_notify);
+    setWatchUntil(next.watch_until_ist);
+    setContractSync('saving');
+    try {
+      await updateTripContract(trip.trip_id, {
+        ...next,
+        contract_note: `Fog-Watch Sleep Contract active until ${next.watch_until_ist}`,
+      });
+      setContractSync('api');
+    } catch {
+      // Graceful local fallback when backend contract endpoint is unavailable
+      setContractSync('local');
+    }
+  };
+
   // Sync sliders whenever a new ping arrives (keyed by timestamp so background polls don't overwrite drags)
   useEffect(() => {
     if (latestPing) {
@@ -88,6 +118,10 @@ export const TripCommand: React.FC<Props> = ({
     setMobility((trip.mobility || 'elderly').toLowerCase());
     setFogpassActive(latestPing?.fogpass_active ?? true);
     setAutoPlaying(false);
+    setQuietMode(trip.privacy_quiet_mode);
+    setAutoEscalate(trip.family_auto_notify);
+    setWatchUntil(trip.watch_until_ist || '04:00 IST');
+    setContractSync('idle');
   }, [trip.trip_id]);
 
   // Auto-Play Story loop across checkpoints 1 -> 4
@@ -280,6 +314,102 @@ export const TripCommand: React.FC<Props> = ({
         )}
       </div>
 
+      {/* Bounded Fog-Watch Sleep Contract Bar (Cedar-Driven Autonomy) */}
+      <div className="bg-slate-900 text-white rounded-xl border border-slate-700 px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-0.5 min-w-[240px]">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold">
+            <Moon className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>Fog-Watch Sleep Contract · Quiet Watch until {watchUntil}</span>
+            {contractSync !== 'idle' && (
+              <span
+                className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                  contractSync === 'api'
+                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                    : contractSync === 'saving'
+                      ? 'bg-slate-700 border-slate-500 text-slate-200'
+                      : 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                }`}
+              >
+                {contractSync === 'api'
+                  ? 'POST /contract synced'
+                  : contractSync === 'saving'
+                    ? 'Saving…'
+                    : 'Local preview'}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-300">
+            <Shield className="w-3 h-3 text-sky-300 shrink-0" />
+            <span>
+              {quietMode
+                ? 'forbid-pnr-share-in-green-quiet-mode ACTIVE'
+                : 'Quiet mode OFF (PNR visible to planner)'}{' '}
+              ·{' '}
+              {autoEscalate
+                ? 'permit-family-relay-red-escalation ARMED'
+                : 'Family auto-relay MANUAL only'}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+          <select
+            aria-label="Fog-Watch contract deadline IST"
+            value={watchUntil}
+            onChange={(e) =>
+              void applyContract({
+                privacy_quiet_mode: quietMode,
+                family_auto_notify: autoEscalate,
+                watch_until_ist: e.target.value,
+              })
+            }
+            className="rounded-lg bg-slate-800 border border-slate-600 text-white px-2 py-1 font-mono text-[11px]"
+          >
+            <option value="02:00 IST">Until 02:00 IST</option>
+            <option value="04:00 IST">Until 04:00 IST</option>
+            <option value="06:00 IST">Until 06:00 IST</option>
+          </select>
+
+          <button
+            type="button"
+            aria-pressed={quietMode}
+            onClick={() =>
+              void applyContract({
+                privacy_quiet_mode: !quietMode,
+                family_auto_notify: autoEscalate,
+                watch_until_ist: watchUntil,
+              })
+            }
+            className={`px-2.5 py-1 rounded-lg border transition ${
+              quietMode
+                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                : 'bg-slate-800 border-slate-600 text-slate-300 hover:bg-slate-700'
+            }`}
+          >
+            Privacy Quiet: {quietMode ? 'ON' : 'OFF'}
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={autoEscalate}
+            onClick={() =>
+              void applyContract({
+                privacy_quiet_mode: quietMode,
+                family_auto_notify: !autoEscalate,
+                watch_until_ist: watchUntil,
+              })
+            }
+            className={`px-2.5 py-1 rounded-lg border transition ${
+              autoEscalate
+                ? 'bg-amber-400 border-amber-300 text-slate-950'
+                : 'bg-slate-800 border-slate-600 text-slate-300 hover:bg-slate-700'
+            }`}
+          >
+            Auto-Escalate RED: {autoEscalate ? 'ON' : 'OFF'}
+          </button>
+        </div>
+      </div>
+
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-8 space-y-5">
@@ -293,6 +423,7 @@ export const TripCommand: React.FC<Props> = ({
           <RescuePlanCard
             tripId={trip.trip_id}
             hubCode={trip.hub_code}
+            visibilityM={latestPing?.fog?.visibility_m ?? null}
             rescue={latest_rescue}
             onAcknowledge={(optId) => onAcknowledge('passenger', optId)}
             busy={busy}

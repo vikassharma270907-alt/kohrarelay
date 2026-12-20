@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Grid3x3, ReceiptIndianRupee, Info, RefreshCw } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Grid3x3, ReceiptIndianRupee, Info, RefreshCw, Copy, Check } from 'lucide-react';
 import { sweepCounterfactual } from '../lib/api';
 import { computeLocalCounterfactualMatrix, computeLocalTdrAdvisory } from '../lib/localMath';
 import type { CounterfactualMatrix, RiskState, TdrAdvisory, TelemetryPing, TripRecord } from '../lib/types';
@@ -32,7 +32,18 @@ export const CounterfactualAndTdrCard: React.FC<Props> = ({
   const [ticketFare, setTicketFare] = useState(1450);
   const [leg2Delay, setLeg2Delay] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [copiedMemo, setCopiedMemo] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
   const [matrixSource, setMatrixSource] = useState<'backend' | 'local'>('local');
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
   const [matrix, setMatrix] = useState<CounterfactualMatrix>(() =>
     computeLocalCounterfactualMatrix(trip, latestPing, fogpassActive),
   );
@@ -112,6 +123,55 @@ export const CounterfactualAndTdrCard: React.FC<Props> = ({
   ]);
 
   const svf = matrix.stale_vs_fresh;
+
+  const handleCopyTdrMemo = async () => {
+    const lines = [
+      '=== IRCTC Rule 13(3) TDR Filing Memo (KohraRelay) ===',
+      `Trip / Corridor: ${trip.trip_id} (${trip.corridor_id || 'BPL-NDLS-DDN'}) · Hub: ${trip.hub_code} → ${trip.destination}`,
+      `Trains: ${trip.leg1} → ${trip.leg2}`,
+      `PNR Mode: ${linkedPnr ? 'Linked Connecting-Journey PNR' : 'Unlinked Separate PNRs'}`,
+      `Leg-1 Delay: ${latestPing?.reported_delay_min ?? 0}m | Leg-2 Standalone Delay: ${leg2Delay}m`,
+      `IMD Fog Band: ${latestPing?.fog?.imd_band ?? 'UNKNOWN'} (Visibility: ${latestPing?.fog?.visibility_m ?? 'N/A'}m)`,
+      `Minutes to Leg-2 Cutoff: ${latestPing?.minutes_to_leg2_cutoff ?? 'N/A'}m | Miss Prob: ${latestPing ? `${(latestPing.risk.p_miss * 100).toFixed(1)}%` : 'N/A'}`,
+      `Status: ${tdr.eligible_status} | Est. Refund: ₹${tdr.estimated_refund_inr} | Clerkage: ₹${tdr.clerkage_inr}`,
+      `Filing Window: ${tdr.filing_window_label}`,
+      'RailMadad / Helpline: 139 (ask station master for late arrival slip if needed)',
+      '',
+      'Checklist:',
+      ...tdr.checklist.map((item, i) => `  ${i + 1}. ${item}`),
+      '',
+      'Disclaimer: Advisory only — verify eligibility against live IRCTC portal / Rule 13(3).',
+    ];
+    const memo = lines.join('\n');
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(memo);
+      copied = true;
+    } catch {
+      // Safe textarea fallback for non-HTTPS / restricted browsers
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = memo;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedMemo(true);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedMemo(false);
+        copyTimerRef.current = null;
+      }, 2200);
+    }
+  };
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
@@ -286,6 +346,22 @@ export const CounterfactualAndTdrCard: React.FC<Props> = ({
             <li key={item}>{item}</li>
           ))}
         </ul>
+
+        <button
+          type="button"
+          onClick={() => void handleCopyTdrMemo()}
+          className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition"
+        >
+          {copiedMemo ? (
+            <>
+              <Check className="w-3.5 h-3.5 text-emerald-300" /> Copied! TDR Filing Memo Ready
+            </>
+          ) : (
+            <>
+              <Copy className="w-3.5 h-3.5" /> Copy TDR Filing Memo
+            </>
+          )}
+        </button>
 
         <p className="flex items-start gap-1.5 text-[10px] text-slate-600 border-t border-slate-100 pt-2">
           <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-600" />

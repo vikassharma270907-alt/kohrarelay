@@ -321,6 +321,7 @@ export default function App() {
           <RescuePlanCard
             tripId={bundle.trip.trip_id}
             hubCode={bundle.trip.hub_code}
+            visibilityM={latestPing?.fog?.visibility_m ?? null}
             rescue={bundle.latest_rescue}
             onAcknowledge={(optId) => void handleAcknowledge('family', optId)}
             busy={busy}

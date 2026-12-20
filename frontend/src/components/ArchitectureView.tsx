@@ -66,7 +66,7 @@ export const ArchitectureView: React.FC = () => (
         {/* Edge nodes */}
         {[
           { y: 50, t: 'Passenger & Family SPA', s: 'AWS Amplify Hosting' },
-          { y: 108, t: 'API Gateway HTTP API v2', s: '9 Routes · 10 rps Throttle' },
+          { y: 108, t: 'API Gateway HTTP API v2', s: '10 Routes · 10 rps Throttle' },
           { y: 166, t: 'AppSync Events WS', s: 'Managed Pub/Sub · ka 60s' },
         ].map((n) => (
           <g key={n.t}>

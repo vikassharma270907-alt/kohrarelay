@@ -1,7 +1,7 @@
 # KohraRelay Architecture & Audit Reference
 
 > **Region:** `ap-south-1` (Mumbai) · **Stack:** AWS CDK v2 (TypeScript) + Python 3.12 ARM64 + React/Vite/Tailwind  
-> **Post-Hackathon Idle Cost:** **`$0.00/month`** · **Pure-Core Tests:** `50/50 passing` (see [`EVALUATION.md`](EVALUATION.md) for the 30-case deterministic backtest)
+> **Post-Hackathon Idle Cost:** **`$0.00/month`** · **Pure-Core Tests:** `52/52 passing` (see [`EVALUATION.md`](EVALUATION.md) for the 30-case deterministic backtest)
 
 ---
 
@@ -11,7 +11,7 @@
 flowchart LR
   subgraph Edge["Edge & Clients"]
     SPA["Passenger & Family SPA\n(AWS Amplify Hosting)"]
-    APIGW["API Gateway HTTP API v2\n(9 routes · 10 rps / burst 20)"]
+    APIGW["API Gateway HTTP API v2\n(10 routes · 10 rps / burst 20)"]
     WS["AppSync Events WS\n(API Key 90d · ka 60s watchdog)"]
   end
 
@@ -48,8 +48,8 @@ flowchart LR
   LMB --> CW
 ```
 
-### API Gateway HTTP API v2 Surface (9 Routes)
-`GET /health` · `POST /demo/replay-dec17` · `POST /trips` · `GET /trips/{tripId}` · `POST /trips/{tripId}/step` · `POST /trips/{tripId}/acknowledge` · `POST /trips/{tripId}/sweep` · `GET /trips/{tripId}/policy-matrix` · `POST /trips/{tripId}/policy-probe`
+### API Gateway HTTP API v2 Surface (10 Routes)
+`GET /health` · `POST /demo/replay-dec17` · `POST /trips` · `GET /trips/{tripId}` · `POST /trips/{tripId}/step` · `POST /trips/{tripId}/acknowledge` · `POST /trips/{tripId}/contract` · `POST /trips/{tripId}/sweep` · `GET /trips/{tripId}/policy-matrix` · `POST /trips/{tripId}/policy-probe`
 
 ---
 

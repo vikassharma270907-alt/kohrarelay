@@ -739,6 +739,84 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 },
             )
 
+        if method == "POST" and trip_id and path == f"/trips/{trip_id}/contract":
+            body = _parse_body(event)
+            trip = store.get_trip(trip_id)
+            if not trip:
+                return _resp(404, {"error": "trip_not_found"})
+            privacy_quiet = _validate_bool(
+                body, "privacy_quiet_mode", bool(trip.get("privacy_quiet_mode", True))
+            )
+            family_auto = _validate_bool(
+                body, "family_auto_notify", bool(trip.get("family_auto_notify", False))
+            )
+            raw_watch = body.get("watch_until_ist")
+            watch_until = str(raw_watch).strip()[:32] if raw_watch is not None and str(raw_watch).strip() else str(trip.get("watch_until_ist") or "04:00 IST")
+            raw_note = body.get("contract_note")
+            contract_note = str(raw_note).strip()[:160] if raw_note is not None else trip.get("contract_note")
+            updated_trip = store.update_trip_contract(
+                trip_id,
+                privacy_quiet_mode=privacy_quiet,
+                family_auto_notify=family_auto,
+                watch_until_ist=watch_until,
+                contract_note=str(contract_note) if contract_note is not None else None,
+            )
+            # Evaluate live Cedar impact so the caller sees immediate policy flips
+            pnr_green = check_cedar_allowed(
+                'Agent::"kohrarelay-planner"',
+                'Action::"share_pnr_details"',
+                updated_trip,
+                {"risk_state": "GREEN", "passenger_ack_timed_out": False},
+            )
+            fam_red = check_cedar_allowed(
+                'Agent::"kohrarelay-planner"',
+                'Action::"escalate_family_relay"',
+                updated_trip,
+                {"risk_state": "RED", "passenger_ack_timed_out": False},
+            )
+            store.put_audit(
+                trip_id,
+                {
+                    "principal": 'Passenger::"owner"',
+                    "action": 'Action::"update_trip_contract"',
+                    "decision": "ALLOW",
+                    "policy_ids": ["fog-watch-sleep-contract"],
+                    "reason": "CONTRACT_UPDATED",
+                    "context_snapshot": {
+                        "privacy_quiet_mode": privacy_quiet,
+                        "family_auto_notify": family_auto,
+                        "watch_until_ist": watch_until,
+                    },
+                },
+            )
+            publish_trip_event(
+                trip_id,
+                {
+                    "event_type": "CONTRACT_UPDATED",
+                    "tripId": trip_id,
+                    "privacy_quiet_mode": privacy_quiet,
+                    "family_auto_notify": family_auto,
+                    "watch_until_ist": watch_until,
+                    "contract_active": True,
+                },
+            )
+            return _resp(
+                200,
+                {
+                    "ok": True,
+                    "tripId": trip_id,
+                    "privacy_quiet_mode": privacy_quiet,
+                    "family_auto_notify": family_auto,
+                    "watch_until_ist": watch_until,
+                    "contract_active": True,
+                    "contract_note": contract_note,
+                    "policy_preview": {
+                        "share_pnr_in_green": pnr_green["decision"],
+                        "escalate_family_in_red_before_timeout": fam_red["decision"],
+                    },
+                },
+            )
+
         if method == "POST" and trip_id and path == f"/trips/{trip_id}/policy-probe":
             body = _parse_body(event)
             action_name = str(body.get("action", "cancel_ticket")).strip()
