@@ -31,9 +31,5 @@ Thumbs.db
 .agents/
 .mcp.json
 .coderabbit.yaml
-backend/scripts/
-frontend/scripts/
-infra/scripts/
-backend/.github/
-frontend/.github/
-infra/.github/
+scripts/
+.github/
