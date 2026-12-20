@@ -1,72 +1,109 @@
-# KohraRelay — Winter Hacks 2026 Submission Pack
+# KohraRelay — Winter Hacks 2026 Final Submission Pack
+
+> **Live App (Zero Login):** https://main.d63d1fshq3nyp.amplifyapp.com  
+> **Live API (`ap-south-1`):** `https://2b1t6y82pf.execute-api.ap-south-1.amazonaws.com`  
+> **Public GitHub Repo:** https://github.com/vikassharma270907-alt/kohrarelay  
+> **Submission Portal:** https://www.wemakedevs.org/aws/winter/submit (hard cutoff: **Midnight IST, Dec 20, 2026**)
+
+---
 
 ## 1. Ready-to-Paste Submission Writeup (`wemakedevs.org/aws/winter/submit`)
 
 ### Problem & Winter User
-Every December across North India's Indo-Gangetic rail corridors, dense radiation fog causes cascading delays and cancellations—including Delhi visibility falling to **600 m at Safdarjung** (1,000 m at Palam) with IMD yellow alerts on December 17, 2026. Students heading home and elderly parents taking **two connecting trains** (`Bhopal → New Delhi (NDLS) → Dehradun`) face an urgent 2:00 AM decision over patchy mobile signal: *Will I miss my connection? When should I switch to a backup train or overnight Volvo bus? Who needs to adjust my station pickup?* Standard trackers only display a single stale delay.
+Every December across North India's Indo-Gangetic rail corridors, dense radiation fog causes cascading delays and cancellations—including Delhi visibility falling to **600 m at Safdarjung** (1,000 m at Palam) with IMD yellow alerts on December 17, 2026. Students heading home and elderly parents taking **two connecting trains** (`Bhopal → New Delhi (NDLS) → Dehradun` or `Kanpur Central → NDLS → Ambala Cantt`) face an urgent 2:00 AM decision over patchy mobile signal: *Will I miss my connection? When should I switch to an alternate train or overnight Volvo bus? Who needs to adjust my station pickup?* Standard trackers only display a single stale delay.
 
 ### Hard Problem Solved
 **KohraRelay** turns stale train updates and live **Open-Meteo** hourly corridor weather into one calm decision (`GREEN`, `AMBER`, or `RED`) using a pure-Python deterministic risk engine (`import math` only, zero AWS/LLM imports):
 - **IMD Fog Severity**: Visibility bands blended with dew-point depression, calm wind persistence, and WMO fog codes `45/48`.
-- **Stale-Telemetry Transfer Risk**: Inflates arrival variance as ping age grows (`σ_stale = √(6² + 1.8a)`), scales NDLS transfer time by mobility (`1.5×` elderly), and computes exact analytical `P(miss)` via `math.erf`.
-- **Freshness-Locked Asymmetric Hysteresis**: Prevents false-clear flapping. At **Palwal (Step 4)**, a 38-min stale optimistic ping drops point risk to `26.42%`, yet `p10` downside margin stays **`-10.4 min`**. KohraRelay holds `RED` until a fresh `≤20 min` ping confirms recovery (`RED → AMBER`). *(Disclosure: IMD visibility bands are standard; the `0.28 min/km` fog penalty, staleness variance, and hysteresis thresholds are calibrated engineering heuristics, not an official Indian Railways formula.)*
+- **Stale-Telemetry Transfer Risk + FogPASS**: Inflates arrival variance as ping age grows (`σ_stale = √(6² + 1.8a)`), models FogPASS degradation (`75 → 60 kmph`, `1.25×` delay penalty), scales hub transfer time by mobility (`1.0×`–`1.65×`), and computes exact analytical `P(miss)` via `math.erf`.
+- **Freshness-Locked Asymmetric Hysteresis**: Prevents false-clear flapping. At **Palwal (Step 4)** on `BPL→NDLS→DDN`, a 38-min stale optimistic ping drops point risk to `26.42%`, yet `p10` downside margin stays **`−10.4 min`**. KohraRelay holds `RED` until a fresh `≤20 min` ping confirms recovery (`RED → AMBER`).
+- **Validated 30-Case Deterministic Backtest (`EVALUATION.md`)**: Cuts false-clear rate from **`81.2%` (Naive Point Tracker)** to **`18.8%` (KohraRelay `RED`)**, improves **Brier score `0.4333 → 0.1832`**, maintains **`100%` precision (`0%` false alarms)**, and documents **3 honest misses** (`BPL-15` edge cutoff, `BPL-16` >4h GPS blackout, `CNB-14` clear-sky diversion).
+- **Actionable Rescue UX**: 4×4 Counterfactual Matrix (mobility × layover), **IRCTC Rule 13(3) TDR** calculator + 1-tap copyable filing memo, Delhi-NCR **Metro (fog-immune) vs. Cab (fog-penalized)** cross-station transfer calculator (`DLI`, `ISBT Kashmere Gate`, `NZM`), bounded **Fog-Watch Sleep Contract** driving Cedar rules live, local zero-API **SVG QR handoff** (`?role=family&trip=`), and a **Simulated Expired Link (`+45m`)** bilingual **`EXPIRED / समाप्त`** banner.
 
 ### Where AWS Fits (`ap-south-1` — Mumbai, `$0.00/mo` idle)
-12 serverless AWS cloud services provisioned from one AWS CDK v2 TypeScript stack:
-- **AWS Amplify Hosting** (zero-login React/Vite SPA)
-- **API Gateway HTTP API v2** (9 routes + default-stage throttling `10 req/s`, burst `20`)
-- **AWS Lambda (Python 3.12 ARM64)** (no reserved concurrency for fresh-account safety)
-- **Amazon DynamoDB** (single-table `PAY_PER_REQUEST`, 7-day TTL, `GSI1` poller, conditional rescue lock)
-- **AWS Step Functions Standard** (5-state `waitForTaskToken` flow, 90s demo timeout, explicit `resultPath`, `States.Timeout` & `States.ALL` failsafe)
+12 serverless AWS cloud services provisioned from one AWS CDK v2 TypeScript stack (`KohraRelayStack`):
+- **AWS Amplify Hosting** (zero-login React/Vite SPA, live HTTPS, POSIX-bundled assets)
+- **API Gateway HTTP API v2** (**10 routes** + default-stage throttling `10 req/s`, burst `20`)
+- **AWS Lambda (Python 3.12 ARM64)** (`69 MB` bundle with prebuilt `cedarpy 4.12.2` Rust wheel; zero reserved concurrency for fresh-account safety)
+- **Amazon DynamoDB** (`KohraRelayTable`: single-table `PAY_PER_REQUEST`, 7-day TTL, `GSI1` poller, conditional rescue lock, durable `FAILSAFE` status/audit writes)
+- **AWS Step Functions Standard** (`KohraRelayRescueStateMachine`: 5-state `waitForTaskToken` flow, 90s demo timeout, explicit `resultPath`, `States.Timeout` & `States.ALL` failsafe)
 - **Amazon EventBridge Scheduler** (15-min `GSI1` poller)
-- **Amazon Bedrock** (Global CRIS `global.amazon.nova-2-lite-v1:0` → APAC `apac.amazon.nova-lite-v1:0` → explicit `deterministic_fallback_bedrock_unavailable`)
-- **Strands Agents SDK** (non-streaming `BedrockModel`, Cedar-gated `@tool` ranker)
-- **AWS Cedar (`cedarpy 4.12.2`)** (6 `@id`-annotated fail-closed Rust policies on concrete `Trip` entity records)
-- **Amazon Polly Neural (`Kajal`, `en-IN` & `hi-IN`)** + **Private Amazon S3 Vault** (15-min presigned URLs)
-- **AWS AppSync Events** (managed WebSockets with `ka` 60s watchdog) + **Amazon SNS** + **CloudWatch Ops Dashboard** (5 widgets)
+- **Amazon Bedrock** (Global CRIS `global.amazon.nova-2-lite-v1:0` → APAC `apac.amazon.nova-lite-v1:0` → transparent `deterministic_fallback_bedrock_unavailable`)
+- **Strands Agents SDK** (non-streaming `BedrockModel`, Cedar-gated `@tool` ranker, programmatic **`verify_plan_numbers`**, per-run FinOps telemetry & trace strip)
+- **AWS Cedar (`cedarpy 4.12.2`)** (6 `@id`-annotated fail-closed Rust policies on concrete `Trip` entity records + live **19-case matrix**: `7 ALLOW / 12 DENY`)
+- **Amazon Polly Neural (`Kajal`, `en-IN` & `hi-IN`)** + **Private Amazon S3 Vault** (regional `s3.ap-south-1` SigV4 15-min presigned MP3 URLs, 7-day lifecycle)
+- **AWS AppSync Events** (managed WebSockets with `ka` 60s watchdog) + **Amazon SNS** + **CloudWatch `KohraRelay-Ops` Dashboard** (5 widgets)
 
 ### Honest Limits & Data Provenance
-Because open real-time IRCTC PNR APIs are unavailable, rail delay pings use explicitly labeled `REPLAY_DEC17` and `SIMULATED_PING` fixtures paired with live keyless Open-Meteo weather (`LIVE_WEATHER`). Onward train/bus alternates are sample fixtures. Whenever Bedrock is unavailable, KohraRelay displays the exact badge `deterministic_fallback_bedrock_unavailable` rather than disguising a template as AI output.
+Because open real-time IRCTC PNR APIs are unavailable, rail delay pings use explicitly labeled `REPLAY_DEC17`, `REPLAY_CNB-NDLS-UMB`, and `SIMULATED_PING` fixtures paired with live keyless Open-Meteo weather (`LIVE_WEATHER`). IMD visibility bands are standard; the `0.28 min/km` fog penalty, staleness variance, hysteresis thresholds, and Delhi-NCR Metro-vs-Cab estimates are calibrated engineering heuristics, not official Indian Railways or DMRC formulas. On this fresh AWS account, Bedrock Converse API currently returns `ValidationException: Operation not allowed` (both `global.amazon.nova-2-lite-v1:0` and `apac.amazon.nova-lite-v1:0`); KohraRelay faithfully surfaces `deterministic_fallback_bedrock_unavailable` + the exact error + `21/21 facts verified` + `$0.00` cost receipt instead of disguising a template as LLM output.
 
 ### AI Coding Tools Used (Mandatory Disclosure)
-- **Antigravity (Google DeepMind — Gemini Helium)** for code implementation, CDK v2 stack authoring, `cedarpy 4.12.2` verification, pytest suite execution, React/Vite UI build, and documentation.
-- *(Add any other tools used before submitting, e.g., Claude Code, Kiro, Cursor, Codex.)*
+- **Antigravity (Google DeepMind — Gemini Helium)** for architecture audit, feature implementation, CDK v2 stack authoring, `cedarpy 4.12.2` / ARM64 bundling, live `ap-south-1` deployment & debugging, automated verification (`52/52` pytest, `7/7` cloud smoke, `8/8` signed-out browser QA), and documentation.
+- *(Add any other AI coding tool you used personally, e.g., Claude Code, Kiro, Cursor, or Codex.)*
 
 ---
 
-## 2. High-Impact 2:50 YouTube Demo Video Script
+## 2. Exact 2:50 YouTube Demo Video Script (Public or Unlisted, Strictly `<3:00`)
 
-| Time | On-Screen Visual | Spoken Narrative | Rubric Target |
-|------|------------------|------------------|---------------|
-| **0:00–0:25** | Title → Dec 17 Delhi 600 m fog context → Live Amplify URL (zero login) | "Dense winter fog cut Delhi visibility to 600 meters on Dec 17 and disrupted Indian Railways. Trackers only show stale delays—they don't tell you if you'll miss your connection or warn your family. Meet KohraRelay, live on AWS in Mumbai." | Idea & Impact (8) + Design (4) |
-| **0:25–1:05** | Click **"Replay Dec 17 Fog Night"** → step `GWL (GREEN)` → `AGC (AMBER)` → `MTJ (RED, 93.74%)` → `PWL (38m stale RED held)` → click **"Test Fresh Ping (15m)"** (`RED → AMBER`) | "Pure-Python IMD fog math and stale-telemetry variance drive our risk. On Palwal, even when a 38-minute-stale optimistic ping drops point risk to 26%, p10 downside stays at −10.4 minutes—so our freshness lock holds RED. Watch the 15-minute fresh ping cleanly step down RED to AMBER." | Execution (4) + Fast-Track Depth |
-| **1:05–1:40** | Rescue Card (`plan_source` badge) → play 4s Hindi Polly Kajal audio → click Cedar probes (`cancel_ticket → DENY`, `share_pnr_details → DENY in GREEN`, `escalate_family_relay → ALLOW`) | "On RED, a Cedar-gated Strands Agent on Bedrock Nova 2 Lite ranks backup trains and overnight Volvo buses, while Polly Kajal voices a bilingual brief via private S3 presigned URLs. Watch Rust Cedar fail closed in code—blocking autonomous ticket cancellation instead of trusting prompts." | AWS Usage (10) + Safety |
-| **1:40–2:15** | Split-screen Passenger + Family Console → 90s countdown expires (speed-ramp dead seconds with timestamp visible) → Family flashes red → click **"Family Acknowledge"** | "If mobile signal drops on the train, Step Functions catches the `waitForTaskToken` timeout and pushes live pickup instructions over AppSync Events WebSockets and SNS to the Family Console. One tap calls `SendTaskSuccess` and closes the loop." | Execution (4) + Design (4) |
-| **2:15–2:45** | Live Mumbai AWS Console (`ap-south-1`): Step Functions Graph View (caught timeout + succeeded path) → DynamoDB TTL & `AUDIT#` rows → Private S3 MP3s → CloudWatch 5-widget dashboard | "Here is our live Mumbai AWS account deployed from one CDK stack: the Step Functions escalation graph with the caught timeout, DynamoDB single-table records with 7-day TTL, private S3 audio vault, and CloudWatch Ops—at `$0.00/month` idle." | Mandatory AWS Video Proof |
-| **2:45–2:50** | Honest Limits & Public GitHub Repo slide | "Limits: live IRCTC PNR APIs aren't public, so rail pings use labeled Dec 17 replay and simulator modes paired with live Open-Meteo fog feeds. Built with AWS CDK, Strands, and Cedar." | Engineering Honesty |
+> **Before recording:** Open `https://main.d63d1fshq3nyp.amplifyapp.com` in a **signed-out incognito window** (100% zoom, clean tabs). In the `2:30–2:50` AWS Console beat, **blur/crop/hide your 12-digit AWS account ID** in the top-right corner!
 
----
-
-## 3. Compressed 8.5-Hour Sprint Playbook (3:05 PM – 11:30 PM IST)
-
-| Window (IST) | Milestone | Hard Exit Gate |
-|--------------|-----------|----------------|
-| **3:05–3:25 PM** (20m) | Verify SheerID (or open ticket), create public GitHub repo `kohrarelay`, `cdk bootstrap aws://<ACCT>/ap-south-1` | Fresh repo initialized on Dec 20; CDK bootstrap green |
-| **3:25–4:35 PM** (70m) | Gate 1: Pure core + Cedar + Fixtures + Tests (**already done & 50/50 green!**) | `pytest` 50/50 pass locally |
-| **4:35–6:30 PM** (115m) | Gate 2 & 3: Bundle ARM64 wheels, `cdk deploy`, confirm SNS email, run `smoke_live.py` | Real SFN execution + S3 MP3s + `SendTaskSuccess` green |
-| **6:30–8:30 PM** (120m) | Gate 4: Set `frontend/.env.production`, deploy to AWS Amplify Hosting, test incognito | Live HTTPS URL passes full replay + audio + Cedar + 90s relay |
-| **8:30–9:30 PM** (60m) | CloudWatch Ops screenshot, final README polish, incognito clean-slate check | Zero console errors; zero secrets committed |
-| **9:30–10:50 PM** (80m) | Record & edit crisp **2:50** YouTube demo, upload (Public/Unlisted), verify signed-out | Video plays signed-out, `<3:00`, shows AWS Console |
-| **10:50–11:30 PM** (40m) | Submit early at `wemakedevs.org/aws/winter/submit` | Confirmation received ≥30m before Midnight IST |
-
-> **7:30 PM IST Hard Scope Cut-Line:** Cut the optional EventBridge Scheduler poller and custom trip form first — fiercely protect the **Dec 17 Replay + Palwal fresh-ping toggle + Step Functions 90s escalation + AppSync Family Console + Cedar probe + Polly Kajal audio + AWS Console walkthrough**.
+| Time | Exact On-Screen Action | Spoken Narrative |
+|------|------------------------|------------------|
+| **0:00–0:20** | Open `https://main.d63d1fshq3nyp.amplifyapp.com` (zero login). Briefly highlight hero & two corridor options. | "Dense winter fog cut Delhi visibility to 600 meters on Dec 17 and disrupted Indian Railways. Trackers only show stale delays—they don't tell you if you'll miss your connection or warn your family. Meet KohraRelay, live on AWS in Mumbai with zero login." |
+| **0:20–0:55** | Click **`Replay Bhopal → NDLS → Dehradun`**. Step `GWL (GREEN)` → `AGC (AMBER)` → `MTJ (RED, 93.7%)` → `PWL (38m stale RED HELD)`. Point at Naive vs. Freshness Lock diff, then click **`Test Fresh Ping (15m)`** (`RED → AMBER`). | "Pure-Python IMD fog math and stale-telemetry variance drive every decision. At Palwal, a 38-minute-stale optimistic ping drops raw risk to 26%, yet p10 downside stays at −10.4 minutes—so our freshness lock holds RED. Watch a fresh 15-minute ping cleanly step RED down to AMBER." |
+| **0:55–1:12** | Scroll briefly to Counterfactual 4×4 + IRCTC Rule 13(3) TDR; click **`Copy TDR Filing Memo`**. Mention `81.2% → 18.8%` false-clear backtest. | "Across a 30-case deterministic backtest, KohraRelay cuts false clears from 81.2% to 18.8%—and logs its 3 real misses honestly. Travelers also get a 4×4 mobility-by-layover matrix and a one-tap IRCTC Rule 13(3) TDR filing memo." |
+| **1:12–1:42** | Show Rescue Plan card: **`21/21 facts verified`**, honest Bedrock hold badge (`deterministic_fallback_bedrock_unavailable`), **`est. $0.00`**, Strands trace strip, **NCR Metro vs. Cab** (`+15m saved`), play 3s of **English** + 3s of **Hindi Polly Kajal MP3**. | "On RED, our Strands agent passes Rust Cedar, verifies 21 of 21 facts in code, and tracks per-run latency and cost—honestly flagging AWS's fresh-account Bedrock hold with zero fake AI. Polly Kajal voices both briefs from private S3, and Metro-vs-Cab estimates save up to 15 minutes in dense fog." |
+| **1:42–2:05** | Point at **`LIVE APPSYNC WS`**, local **SVG QR code**, and **Fog-Watch Sleep Contract** bar. Click **`Simulate Expired (+45m)`** to flash **`EXPIRED / समाप्त`**, then click **`View Live State`**. | "Families scan this zero-dependency QR code for a live AppSync WebSocket relay with Hindi quick-acks—no app install. And if someone opens an old forwarded link 45 minutes late, KohraRelay refuses to lie with a stale green card." |
+| **2:05–2:30** | Click **`Run Live 6-Policy Simulation Matrix`** (`19 cases · 7 ALLOW · 12 DENY · FAIL-CLOSED ✓`), then click **`Test Prompt Injection`** and **`Simulate Corrupt Policy`**. | "Instead of begging prompts, compiled Rust Cedar (`cedarpy 4.12.2`) blocks autonomous ticket cancellation, prompt injection overrides, and even corrupt policy parses—failing closed in code every time." |
+| **2:30–2:50** | Switch to **AWS Console (`ap-south-1`, Account ID hidden!)**: Step Functions graph (`KohraRelayRescueStateMachine`) → DynamoDB `KohraRelayTable` (TTL + `AUDIT#`) → S3 audio vault MP3s → CloudWatch `KohraRelay-Ops` 5-widget dashboard. | "Here is our live Mumbai AWS account deployed from one CDK stack: a succeeded Step Functions `waitForTaskToken` execution, DynamoDB single-table TTL and Cedar audit logs, private S3 Polly MP3s, and our 5-widget CloudWatch Ops dashboard—at zero dollars a month idle. Links and honest limits are in our public repo." |
 
 ---
 
-## 4. Final 5-Minute Pre-Submission Checklist
+## 3. Ready-to-Paste AWS Builder Center Post-Mortem
 
-- [ ] Every teammate has an individual WeMakeDevs registration + verified (or open-ticket) SheerID profile on AWS Builder Center (with photo & bio).
-- [ ] GitHub repo is **public**, has architecture diagram & honest limits in `README.md`, **zero `.env`/secrets**, and **all commit timestamps within Dec 17–20, 2026**.
-- [ ] Live Amplify URL loads in a **signed-out incognito browser** with zero signup wall.
-- [ ] YouTube demo is **strictly `<3:00`**, Public or Unlisted, plays cleanly **signed-out**, and visibly shows live AWS Console execution.
-- [ ] Writeup explicitly lists **every AI coding tool used** and is submitted once per team at `wemakedevs.org/aws/winter/submit` before Midnight IST.
+**Title:** *Don't Let a Stale Ping Cancel a Fog Rescue: Building KohraRelay on Serverless AWS in `ap-south-1`*
+
+### 1. What Decision It Changes
+Standard railway trackers show one stale delay (`"38m late, updated 38m ago"`), leaving winter travelers and waiting families guessing at 2:00 AM whether to abandon a connecting train. **KohraRelay** turns live Open-Meteo fog telemetry and patchy train pings into one calm state (`GREEN`, `AMBER`, `RED`), powered by a pure-Python probabilistic engine (`import math` only) with **freshness-locked asymmetric hysteresis**. At Palwal (`BPL→NDLS→DDN`), even when an optimistic `38m`-stale ping lowers point risk to `26.42%`, `p10` downside stays `−10.4 min`—so KohraRelay holds `RED` until a fresh `≤20 min` ping arrives.
+
+### 2. How It Runs on AWS (`ap-south-1`, `$0.00/mo` Idle)
+One AWS CDK v2 TypeScript stack deploys 12 serverless services:
+- **Amplify Hosting** + **API Gateway HTTP API v2** (10 routes, `10 rps` / burst `20` throttle) + **AppSync Events** managed WebSockets (`ka` 60s watchdog).
+- **Lambda (Python 3.12 ARM64)** bundling the prebuilt `cedarpy 4.12.2` Rust wheel (`manylinux2014_aarch64`, `69 MB` total, zero reserved concurrency to respect fresh-account limit = 10).
+- **DynamoDB Single-Table** (`PAY_PER_REQUEST`, 7d TTL, `GSI1` active poller, conditional `attribute_not_exists(active_rescue_id)` lock) + **EventBridge Scheduler**.
+- **Step Functions Standard** (`waitForTaskToken`, 90s demo timeout, explicit `resultPath` on every task/catch, durable `FAILSAFE` status/audit row before `CLOSED`).
+- **Strands Agents + Amazon Bedrock** (`global.amazon.nova-2-lite-v1:0` → `apac.amazon.nova-lite-v1:0` → transparent fallback) gated by **6 fail-closed AWS Cedar policies** + programmatic `verify_plan_numbers` (`21/21 facts verified`).
+- **Amazon Polly Neural `Kajal`** (`en-IN` & `hi-IN`) → **Private S3 Audio Vault** (regional `s3.ap-south-1` SigV4 presigned URLs, 7d lifecycle) + **SNS** + **5-widget CloudWatch `KohraRelay-Ops` dashboard**.
+
+### 3. What Fought Back & How I Caught It Live
+1. **S3 `ap-south-1` Presigned URL `HTTP 400`:** `boto3.client("s3", region_name="ap-south-1")` generated URLs targeting global `s3.amazonaws.com`, returning `AuthorizationQueryParametersError (expecting us-east-1)`. Switching to `endpoint_url=https://s3.ap-south-1.amazonaws.com` with SigV4 virtual-host config fixed EN (`96 KB`, `16.06s`) and HI (`80 KB`, `13.32s`) playback to **`HTTP 206`**.
+2. **Fresh-Account Bedrock `Operation not allowed` Hold:** Both `global.amazon.nova-2-lite-v1:0` and `apac.amazon.nova-lite-v1:0` returned `ValidationException: Operation not allowed` even on direct AWS CLI calls. Rather than hiding a hardcoded mock behind an "AI" label, KohraRelay visibly renders `deterministic_fallback_bedrock_unavailable`, the exact error, `est. $0.00`, and `21/21 facts verified`.
+3. **Windows Zip Backslashes on Amplify Hosting:** A zip with `\` paths produced `HTTP 404` on `/assets/index-*.js` (blank screen). Repacking with strict POSIX forward slashes fixed it to **`HTTP 200`** across HTML, JS, and CSS.
+4. **ARM64 `--only-binary=:all:` Pinning:** Bundling `strands-agents` strictly from prebuilt ARM64 wheels resolved `strands-agents 1.1.0` alongside `cedarpy 4.12.2`—caught early and documented in `ARCHITECTURE.md`.
+
+### 4. How I Measured It & What It Still Cannot Do
+- **30-Case Deterministic Backtest (`EVALUATION.md`):** Naive Point Tracker suffered an **`81.2%` false-clear rate** (`Brier 0.4333`); KohraRelay cut false clears to **`18.8%`** (`Brier 0.1832`, `100%` precision, `0%` false alarms) and published all **3 misses** honestly: `BPL-15` (edge cutoff in `AMBER`), `BPL-16` (`>4h` GPS blackout), and `CNB-14` (clear-sky track diversion).
+- **Live Verification:** `52/52` pytest · `7/7` cloud smoke (`smoke_live.py`) · `8/8` isolated signed-out browser QA (`19-case Cedar matrix: 7 ALLOW / 12 DENY`, zero CORS/4xx/5xx errors).
+- **Honest Limits:** Public real-time IRCTC PNR APIs are unavailable, so rail pings use labeled replay/simulation fixtures paired with live Open-Meteo weather; delay/transfer/Metro-vs-Cab constants are calibrated heuristics rather than official Indian Railways or DMRC standards.
+
+---
+
+## 4. Direct `ap-south-1` AWS Console Deep-Links (For `2:30–2:50` Demo Shot)
+
+- **Step Functions (`KohraRelayRescueStateMachine`):** `https://ap-south-1.console.aws.amazon.com/states/home?region=ap-south-1#/statemachines`
+- **DynamoDB (`KohraRelayTable`):** `https://ap-south-1.console.aws.amazon.com/dynamodbv2/home?region=ap-south-1#tables`
+- **Private S3 Audio Vault:** `https://ap-south-1.console.aws.amazon.com/s3/buckets/kohrarelaystack-kohrarelayaudiovaultd4e98c23-ys7riuwlzegz?region=ap-south-1&tab=objects`
+- **CloudWatch `KohraRelay-Ops` (5 widgets):** `https://ap-south-1.console.aws.amazon.com/cloudwatch/home?region=ap-south-1#dashboards:name=KohraRelay-Ops`
+- **AWS Amplify Hosting (`kohrarelay`):** `https://ap-south-1.console.aws.amazon.com/amplify/apps/d63d1fshq3nyp/branches/main`
+
+*(Remember to crop/hide the top-right AWS Account ID menu before recording!)*
+
+---
+
+## 5. Final 3-Minute Pre-Submit Checklist
+- [ ] **SheerID student verification** confirmed on AWS Builder Center (photo + bio completed).
+- [ ] **YouTube demo** uploaded (Public or Unlisted), duration **`< 3:00`**, verified playing in a **signed-out incognito window**, visibly showing live `ap-south-1` AWS Console.
+- [ ] **Public GitHub repo** (`https://github.com/vikassharma270907-alt/kohrarelay`): zero secrets, MIT `LICENSE`, commits dated Dec 20, 2026.
+- [ ] **Live Amplify URL** (`https://main.d63d1fshq3nyp.amplifyapp.com`): verified zero-login in incognito.
+- [ ] **Optional bonus:** AWS Builder Center article published & linked in the submission form.
+- [ ] **AI coding tools disclosed** & submitted once per team at `https://www.wemakedevs.org/aws/winter/submit` before Midnight IST.
