@@ -53,7 +53,22 @@ def _get_s3_client(region: str = AWS_REGION) -> Any:
     if region not in _S3_CLIENTS:
         import boto3  # type: ignore[import-untyped]
 
-        _S3_CLIENTS[region] = boto3.client("s3", region_name=region)
+        kwargs: dict[str, Any] = {
+            "region_name": region,
+            "endpoint_url": f"https://s3.{region}.amazonaws.com",
+        }
+        try:
+            from botocore.config import Config  # type: ignore[import-untyped]
+
+            kwargs["config"] = Config(
+                signature_version="s3v4", s3={"addressing_style": "virtual"}
+            )
+        except Exception:
+            pass
+        try:
+            _S3_CLIENTS[region] = boto3.client("s3", **kwargs)
+        except TypeError:
+            _S3_CLIENTS[region] = boto3.client("s3", region_name=region)
     return _S3_CLIENTS[region]
 
 
