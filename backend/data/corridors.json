@@ -1,0 +1,116 @@
+{
+  "stations": {
+    "BPL": {
+      "code": "BPL",
+      "name": "Bhopal Junction",
+      "lat": 23.267,
+      "lon": 77.4126,
+      "base_transfer_min": 14,
+      "transfer_std_min": 4,
+      "hub": false
+    },
+    "GWL": {
+      "code": "GWL",
+      "name": "Gwalior Junction",
+      "lat": 26.2153,
+      "lon": 78.182,
+      "base_transfer_min": 14,
+      "transfer_std_min": 5,
+      "hub": false
+    },
+    "AGC": {
+      "code": "AGC",
+      "name": "Agra Cantt",
+      "lat": 27.1579,
+      "lon": 77.9896,
+      "base_transfer_min": 15,
+      "transfer_std_min": 5,
+      "hub": true
+    },
+    "MTJ": {
+      "code": "MTJ",
+      "name": "Mathura Junction",
+      "lat": 27.4766,
+      "lon": 77.674,
+      "base_transfer_min": 15,
+      "transfer_std_min": 5,
+      "hub": true
+    },
+    "PWL": {
+      "code": "PWL",
+      "name": "Palwal",
+      "lat": 28.1447,
+      "lon": 77.326,
+      "base_transfer_min": 12,
+      "transfer_std_min": 4,
+      "hub": false
+    },
+    "NDLS": {
+      "code": "NDLS",
+      "name": "New Delhi",
+      "lat": 28.6429,
+      "lon": 77.2191,
+      "base_transfer_min": 18,
+      "transfer_std_min": 6,
+      "hub": true
+    },
+    "NZM": {
+      "code": "NZM",
+      "name": "Hazrat Nizamuddin",
+      "lat": 28.5877,
+      "lon": 77.2512,
+      "base_transfer_min": 16,
+      "transfer_std_min": 5,
+      "hub": true
+    },
+    "UMB": {
+      "code": "UMB",
+      "name": "Ambala Cantt",
+      "lat": 30.3398,
+      "lon": 76.8357,
+      "base_transfer_min": 15,
+      "transfer_std_min": 5,
+      "hub": true
+    },
+    "DDN": {
+      "code": "DDN",
+      "name": "Dehradun",
+      "lat": 30.3145,
+      "lon": 78.0334,
+      "base_transfer_min": 12,
+      "transfer_std_min": 4,
+      "hub": false
+    },
+    "CNB": {
+      "code": "CNB",
+      "name": "Kanpur Central",
+      "lat": 26.4539,
+      "lon": 80.3511,
+      "base_transfer_min": 17,
+      "transfer_std_min": 6,
+      "hub": true
+    }
+  },
+  "corridors": [
+    {
+      "id": "BPL-NDLS-DDN",
+      "label": "Bhopal -> New Delhi (NDLS) -> Dehradun",
+      "leg1_default": "12001 Bhopal Shatabdi (Sample)",
+      "leg2_default": "12055 DDN Janshatabdi (Sample)",
+      "hub_code": "NDLS",
+      "nearby_hubs": ["NZM"],
+      "layover_min": 85,
+      "waypoints": ["BPL", "GWL", "AGC", "MTJ", "PWL", "NDLS"]
+    },
+    {
+      "id": "CNB-NDLS-UMB",
+      "label": "Kanpur Central -> New Delhi (NDLS) -> Ambala Cantt",
+      "leg1_default": "12419 Gomti Express (Sample)",
+      "leg2_default": "12011 Kalka Shatabdi (Sample)",
+      "hub_code": "NDLS",
+      "nearby_hubs": ["NZM"],
+      "layover_min": 75,
+      "waypoints": ["CNB", "AGC", "MTJ", "NDLS", "UMB"]
+    }
+  ]
+}

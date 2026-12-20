@@ -1,0 +1,39 @@
+# Secrets & Env
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+
+# Python
+backend/.venv/
+backend/build/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / Frontend / CDK
+node_modules/
+dist/
+cdk.out/
+frontend/dist/
+infra/dist/
+infra/cdk.out/
+*.tsbuildinfo
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Local Agent / Tooling Config
+.agents/
+.mcp.json
+.coderabbit.yaml
+backend/scripts/
+frontend/scripts/
+infra/scripts/
+backend/.github/
+frontend/.github/
+infra/.github/

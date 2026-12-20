@@ -1,0 +1,13 @@
+.venv
+.venv/**
+.agents
+.github
+.vscode
+.mcp.json
+.coderabbit.yaml
+scripts
+tests
+.pytest_cache
+__pycache__
+*.pyc
+requirements-dev.txt

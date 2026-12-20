@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>KohraRelay — WeMakeDevs AWS Winter Hacks 2026 Research, Analysis &amp; Blueprint</title>
+<style>
+  @page {
+    size: A4;
+    margin: 10mm 11mm 11mm 11mm;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
+    color: #0F172A;
+    margin: 0;
+    font-size: 8.6pt;
+    line-height: 1.38;
+    background: #ffffff;
+  }
+  .page-break { page-break-before: always; }
+  .cover {
+    background: linear-gradient(135deg, #0B1220 0%, #172554 65%, #1E293B 100%);
+    color: #ffffff;
+    padding: 20px 24px;
+    border-radius: 10px;
+    margin-bottom: 12px;
+  }
+  .cover .kicker {
+    display: inline-block;
+    font-family: Consolas, ui-monospace, monospace;
+    font-size: 7.8pt;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: #FCD34D;
+    border: 1px solid rgba(252,211,77,0.4);
+    background: rgba(252,211,77,0.12);
+    padding: 3px 10px;
+    border-radius: 999px;
+    margin-bottom: 12px;
+  }
+  .cover h1 {
+    font-size: 22pt;
+    line-height: 1.15;
+    margin: 0 0 10px 0;
+    letter-spacing: -0.02em;
+  }
+  .cover p {
+    font-size: 9.6pt;
+    color: #CBD5E1;
+    margin: 0;
+    max-width: 92%;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin: 16px 0 18px 0;
+  }
+  .kpi {
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+    padding: 10px 12px;
+    background: #F8FAFC;
+  }
+  .kpi .lbl {
+    font-size: 7pt;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #64748B;
+    font-weight: 700;
+  }
+  .kpi .val {
+    font-size: 14pt;
+    font-weight: 800;
+    color: #0F172A;
+    font-family: Consolas, ui-monospace, monospace;
+    margin-top: 2px;
+  }
+  .kpi .sub {
+    font-size: 7.2pt;
+    color: #475569;
+    margin-top: 2px;
+  }
+  h2 {
+    font-size: 12.2pt;
+    font-weight: 800;
+    color: #0B1220;
+    border-bottom: 2px solid #0B1220;
+    padding-bottom: 3px;
+    margin: 10px 0 7px 0;
+    letter-spacing: -0.01em;
+  }
+  h3 {
+    font-size: 10.2pt;
+    font-weight: 700;
+    color: #1E3A8A;
+    margin: 12px 0 6px 0;
+  }
+  p { margin: 0 0 7px 0; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 6px 0 9px 0;
+    font-size: 7.7pt;
+  }
+  th {
+    background: #0F172A;
+    color: #FFFFFF;
+    text-align: left;
+    padding: 4px 6px;
+    font-weight: 700;
+  }
+  td {
+    border-bottom: 1px solid #E2E8F0;
+    padding: 4px 6px;
+    vertical-align: top;
+  }
+  tr:nth-child(even) td { background: #F8FAFC; }
+  code {
+    font-family: Consolas, ui-monospace, monospace;
+    font-size: 7.6pt;
+    background: #F1F5F9;
+    padding: 1px 4px;
+    border-radius: 3px;
+    color: #0F172A;
+  }
+  .callout {
+    border-left: 3.5px solid #D97706;
+    background: #FFFBEB;
+    padding: 8px 11px;
+    border-radius: 0 6px 6px 0;
+    margin: 9px 0;
+    font-size: 8.3pt;
+  }
+  .callout-blue {
+    border-left: 3.5px solid #2563EB;
+    background: #EFF6FF;
+  }
+  .callout-green {
+    border-left: 3.5px solid #059669;
+    background: #ECFDF5;
+  }
+  .card-svg {
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+    padding: 10px 12px;
+    background: #FFFFFF;
+    margin: 10px 0 12px 0;
+  }
+  .badge {
+    display: inline-block;
+    font-family: Consolas, ui-monospace, monospace;
+    font-size: 6.8pt;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    text-transform: uppercase;
+  }
+  .b-green { background: #D1FAE5; color: #065F46; }
+  .b-amber { background: #FEF3C7; color: #92400E; }
+  .b-red { background: #FEE2E2; color: #991B1B; }
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  ul.tight { margin: 4px 0 8px 16px; padding: 0; }
+  ul.tight li { margin-bottom: 3px; font-size: 8.3pt; }
+  .footer-note {
+    font-size: 7.2pt;
+    color: #64748B;
+    border-top: 1px solid #E2E8F0;
+    padding-top: 6px;
+    margin-top: 14px;
+  }
+</style>
+</head>
+<body>
+
+<!-- PAGE 1: COVER + EXECUTIVE SUMMARY + RUBRIC -->
+<div class="cover">
+  <div class="kicker">WeMakeDevs × AWS Winter Hacks 2026 · Complete Dossier</div>
+  <h1>KohraRelay: Research, Past-Winner Forensics, Blueprint Audit &amp; Production Build</h1>
+  <p>
+    Unified strategic intelligence report synthesizing <strong>wemakedevs.org/aws/winter</strong>,
+    <strong>wemakedevs.org/aws/env/projects</strong>, all 14 official Bharat Builds Tour winners and runners-up,
+    live Dec 20 competition, a 10-point forensic technical audit (plus live <code>cedarpy 4.12.2</code> verification),
+    exact golden math proofs, audited <code>ap-south-1</code> cost economics, and the ready-to-run build dossier.
+  </p>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="lbl">Prize Pool &amp; Fast-Track</div>
+    <div class="val">₹10 Lakh</div>
+    <div class="sub">$3k 1st · $1k 2nd–8th · Up to 10 Amazon interviews (2027/2028)</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Top-2 Rubric Weight</div>
+    <div class="val">60%</div>
+    <div class="sub">AWS Usage (10/30) + Idea &amp; Impact (8/30) observed</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Verification Status</div>
+    <div class="val">50 / 50</div>
+    <div class="sub">pytest golden math + real cedarpy 4.12.2 + Vite build green</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">500-Run AWS Spend</div>
+    <div class="val">$0.00/mo</div>
+    <div class="sub">Idle · $0.26 net (Nova 1.0) · $1.35 net (2 Lite) · $5.51 gross</div>
+  </div>
+</div>
+
+<h2>1. Winter Hacks 2026 Rules, Eligibility &amp; Async Judging</h2>
+<table>
+  <thead>
+    <tr><th style="width:20%">Parameter</th><th style="width:36%">Official Specification</th><th style="width:44%">Critical Operational Nuance</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>Event Window</strong></td><td>Thu Dec 17 (8:00 AM IST) – Sun Dec 20, 2026 (Midnight IST)</td><td>Hard cutoff with zero extensions. Target submit ≥30 min early (11:30 PM IST).</td></tr>
+    <tr><td><strong>Participants</strong></td><td>India university students 18+, solo or teams of 1–4</td><td>Every member registers individually. <strong>24,854+</strong> registrations across tour stop.</td></tr>
+    <tr><td><strong>SheerID Check</strong></td><td>AWS Builder Center student verification (ID/fee/letter)</td><td>Rule tension: overview allows before/after submit; Fast-Track requires verified <em>before</em> entering. Open ticket allows submit.</td></tr>
+    <tr><td><strong>Amazon Fast-Track</strong></td><td>Up to 10 students skip screening (6-mo intern / FTE)</td><td>Strictly <strong>2027 (final-year)</strong> &amp; <strong>2028 (pre-final-year)</strong> graduates. Separate panel from prize winners.</td></tr>
+    <tr><td><strong>AWS Proof</strong></td><td>AWS cloud services, AWS open-source tools, or both</td><td><strong>Must visibly show AWS running in demo video.</strong> Writeup mentions alone earn zero credit.</td></tr>
+    <tr><td><strong>AI Tools &amp; Git</strong></td><td>AI tools permitted; work strictly Dec 17–20, 2026</td><td><strong>Mandatory disclosure</strong> of every AI tool used. Pre-Dec 17 commits disqualify the entire team.</td></tr>
+    <tr><td><strong>Deliverables</strong></td><td>Public GitHub repo · YouTube demo (&lt;3:00) · Short writeup</td><td>No live Q&amp;A call. Test both URLs in a <strong>signed-out incognito browser</strong> before submitting.</td></tr>
+  </tbody>
+</table>
+
+<div class="card-svg">
+  <div style="font-size:8.6pt;font-weight:800;color:#0F172A;margin-bottom:6px;">Empirical 30-Point Judging Rubric &amp; AWS Service Adoption (900+ Env Hacks Submissions)</div>
+  <svg viewBox="0 0 740 175" width="100%" style="display:block">
+    <!-- Left: Rubric -->
+    <text x="8" y="16" font-size="9.5" font-weight="700" fill="#334155">Observed 30-Point Rubric (Stop 1 &amp; Stop 2 Scorecards)</text>
+    <g font-size="9" fill="#334155">
+      <text x="8" y="42">AWS Usage</text>
+      <rect x="112" y="31" width="185" height="15" rx="3" fill="#2563EB"/>
+      <text x="303" y="42" font-weight="700" fill="#1E3A8A">10 pts (33.3%)</text>
+
+      <text x="8" y="68">Idea &amp; Impact</text>
+      <rect x="112" y="57" width="148" height="15" rx="3" fill="#3B82F6"/>
+      <text x="266" y="68" font-weight="700" fill="#1E3A8A">8 pts (26.7%)</text>
+
+      <text x="8" y="94">Execution</text>
+      <rect x="112" y="83" width="74" height="15" rx="3" fill="#94A3B8"/>
+      <text x="192" y="94" font-weight="600">4 pts (13.3%)</text>
+
+      <text x="8" y="120">Design &amp; Usability</text>
+      <rect x="112" y="109" width="74" height="15" rx="3" fill="#94A3B8"/>
+      <text x="192" y="120" font-weight="600">4 pts (13.3%)</text>
+
+      <text x="8" y="146">Demo Video</text>
+      <rect x="112" y="135" width="74" height="15" rx="3" fill="#94A3B8"/>
+      <text x="192" y="146" font-weight="600">4 pts (13.3%)</text>
+    </g>
+    <line x1="382" y1="12" x2="382" y2="162" stroke="#E2E8F0" stroke-width="1"/>
+    <!-- Right: Adoption -->
+    <text x="400" y="16" font-size="9.5" font-weight="700" fill="#334155">AWS Service Adoption Across 900+ Env Hacks Entries</text>
+    <g font-size="9" fill="#334155">
+      <text x="400" y="42">AWS Lambda</text>
+      <rect x="520" y="31" width="165" height="14" rx="3" fill="#64748B"/>
+      <text x="691" y="42" font-weight="700">~600</text>
+
+      <text x="400" y="66">DynamoDB</text>
+      <rect x="520" y="55" width="110" height="14" rx="3" fill="#64748B"/>
+      <text x="636" y="66" font-weight="700">400+</text>
+
+      <text x="400" y="90">API Gateway</text>
+      <rect x="520" y="79" width="110" height="14" rx="3" fill="#64748B"/>
+      <text x="636" y="90" font-weight="700">400+</text>
+
+      <text x="400" y="114">Amazon S3</text>
+      <rect x="520" y="103" width="110" height="14" rx="3" fill="#64748B"/>
+      <text x="636" y="114" font-weight="700">400+</text>
+
+      <text x="400" y="138">Amazon Bedrock</text>
+      <rect x="520" y="127" width="91" height="14" rx="3" fill="#0891B2"/>
+      <text x="617" y="138" font-weight="700" fill="#0E7490">330+</text>
+
+      <text x="400" y="162">Strands Agents</text>
+      <rect x="520" y="151" width="28" height="14" rx="3" fill="#06B6D4"/>
+      <text x="554" y="162" font-weight="700" fill="#0E7490">100+</text>
+    </g>
+  </svg>
+  <div style="font-size:6.9pt;color:#64748B;margin-top:4px;">Caveat: WeMakeDevs does not publish official numeric weights on Winter Hacks' page. Values reflect two independent participant-disclosed Bharat Builds scorecards (First Commit Ship It 25/30; RE-EARTH Oct 14 README 29/30) and WeMakeDevs' Environmental Hacks official recap.</div>
+</div>
+
+<div class="callout callout-blue">
+  <strong>Evaluator Persona Insight:</strong> Judges across Bharat Builds stops include Amazon SDEs &amp; Sr. Applied Scientists (Sanket Dedhia, Hannah Kwon, Saurabh Sharma), AWS Solutions Architects (Manisha J Choudhary), and senior engineers from Apple, Adobe, Oracle, Uber, RedHat, and Qualcomm. They ignore slideware and reward <em>real IAM boundaries, DynamoDB TTL/conditional writes, reproducible CDK, deterministic safety math, and candid limitation disclosures</em>.
+</div>
+
+<!-- PAGE 2: FORENSIC WINNER ANALYSIS -->
+<div class="page-break"></div>
+<h2>2. Forensic Teardown: All 14 Past Winners &amp; Live Competition</h2>
+
+<h3>Stop 2 — Environmental Hacks (wemakedevs.org/aws/env/projects · 9,141 registered · 900+ projects)</h3>
+<table>
+  <thead>
+    <tr><th style="width:18%">Project &amp; Builders</th><th style="width:16%">Award</th><th style="width:28%">Concrete User Decision</th><th style="width:38%">Winning Engineering Differentiator</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>The Vayu Project</strong><br/>Harsh Kumar (solo)</td><td>Air Track Winner<br/>₹2L + $2k</td><td>Binary call (<em>walk</em> or <em>stay in</em>) citing monitor name, distance &amp; reading age</td><td>Fixed rules decide; Bedrock only rewords verified numbers; Polly Kajal HI/EN; zero-login Diwali replay</td></tr>
+    <tr><td><strong>WristHeat</strong><br/>Team Sher (4)</td><td>Heat &amp; Water<br/>₹2L + $2k</td><td>Per-wearer strain (GREEN/AMBER/RED) via ECTemp Kalman filter</td><td>Pure-Python risk core (zero AWS imports, golden tests); Step Functions <code>waitForTaskToken</code> (90s); honest <code>SIMULATED/REPLAY/LIVE</code> tags</td></tr>
+    <tr><td><strong>JunkSnap</strong><br/>Team OpenCode (3)</td><td>Waste &amp; Energy<br/>₹2L + $2k</td><td>Dump photo → blur → verify → deduplicated map → civic letter</td><td>121 Jodhpur field reports + 224-photo ablation (Nova Lite 0.929 acc, ~$0.17/1k); candid missing ward map</td></tr>
+    <tr><td><strong>Dhuaan</strong><br/>solo per repo</td><td>Runner-Up ($1k)</td><td>Hourly smoke forecast for 2,316 villages with p10–p90 band</td><td>Physical transport math + Strands (7 read-only tools) + openly reported negative backtest R² (−5.57)</td></tr>
+    <tr><td><strong>Teesri Shikayat</strong><br/>Aryan Gorde (solo)</td><td>Runner-Up ($1k)</td><td>3 homes / 250 m / 72 h dirty-water tripwire via Hindi voice</td><td>Single Python CDK (`ap-south-1`), Transcribe, Cedar, Step Functions, 66 pytest/moto CI tests, Claude Code disclosure</td></tr>
+    <tr><td><strong>Quench</strong><br/>Team REAPER (solo)</td><td>Runner-Up ($1k)</td><td>20L jar/cup depletion control room + runner dispatch</td><td>SFN 3-min auto-reassign; 20-evening sim (55m → 4m dry time); disclosed $0.71 bill bug (28k transitions)</td></tr>
+    <tr><td><strong>ClearSky</strong><br/>Team Atherion (4)</td><td>Runner-Up ($1k)</td><td>Punjab farmer Hindi WhatsApp voice note → straw-baler booking</td><td>Field insight: <em>"The fire starts at 5 pm. The satellite left at 1:30."</em> Voice-first rural UX</td></tr>
+  </tbody>
+</table>
+
+<div class="two-col">
+  <div class="callout">
+    <strong>Top Blog Winners (AirPods) &amp; Notable Peers:</strong>
+    <ul class="tight">
+      <li><strong>SuryaSaathi:</strong> <em>"Design for the day nothing happens."</em></li>
+      <li><strong>FloodFlow:</strong> Never displays unvalidated LLM output.</li>
+      <li><strong>Chhaon:</strong> Self-deleting EventBridge Scheduler + Strands.</li>
+      <li><strong>SmokeGuard:</strong> Explicit data freshness badges across 56 NCR monitors.</li>
+      <li><strong>RE-EARTH (29/30):</strong> Exemplary $0/mo Cedar stack, missed top 7 (3/4 Demo Video) — proves video polish is decisive.</li>
+      <li><strong>VACHAN:</strong> Zero-login Amplify + keyless OIDC CI/CD.</li>
+    </ul>
+  </div>
+  <div class="callout callout-green">
+    <strong>Stop 1 — First Commit (13,667 signups · 1,180 projects):</strong>
+    <ul class="tight">
+      <li><strong>Suraksha (1st, ₹2L + $3k):</strong> Quiet elder care, Cedar templates, SFN <code>States.ALL</code> failsafe, documented fresh-account traps.</li>
+      <li><strong>Beacon Night Shift (2nd, solo, ₹1.5L + $2k):</strong> Bounded "Sleep Contract", Strands + SFN fix-and-verify, clean-slate testing.</li>
+      <li><strong>CampusEvac (3rd, ₹1L + $1k):</strong> Zero-server 2-player sync via <strong>AWS AppSync Events</strong> (12/sec) + DDB 7d TTL.</li>
+      <li><strong>5 of 14</strong> top-7 winners across Stops 1 &amp; 2 were solo builds (6 counting <em>Dhuaan</em>).</li>
+    </ul>
+  </div>
+</div>
+
+<h3>Live Winter Hacks Competitive Landscape (Dec 20, 2026)</h3>
+<table>
+  <thead>
+    <tr><th style="width:26%">Lane / Entries</th><th style="width:28%">Observed Repos &amp; Demos</th><th style="width:46%">Strategic Implication for KohraRelay</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><span class="badge b-red">Crowded (8+)</span> Blanket Run</td><td>GitHub (x3) + Dec 20 YouTube: Janagiram, Raahat, WarmLink, Sardi Saathi, KambalConnect</td><td>Heavy CRUD + claim-locking overlap makes differentiation very difficult.</td></tr>
+    <tr><td><span class="badge b-amber">Emerging Fog</span></td><td>Dec 20 YouTube: <strong>FogGuard</strong> (rail fog), <strong>DrishtiRoute</strong> (driving), <strong>FogRoute</strong> (NH19 freight)</td><td>Basic fog dashboards are no longer unique; deep technical moat is required.</td></tr>
+    <tr><td><span class="badge b-green">Other High-Bar</span></td><td><code>Sanjh</code> (SFN timeout), <code>chaar-minute</code> (Cedar + Nova 2 Sonic), <code>ShramShield</code>, <code>WarmthRun</code></td><td>Benchmark bar combines Step Functions + Cedar + bilingual voice UX.</td></tr>
+    <tr><td><strong>KohraRelay Moat</strong></td><td>Upgraded Official Prompt #1 (<em>Fog Mode</em>) — live Dec 17 600 m Delhi fog</td><td>Only full stack uniting CDF freshness lock + fail-closed Cedar + Strands Nova 2 Lite + Polly Kajal + SFN + AppSync WS.</td></tr>
+  </tbody>
+</table>
+
+<div class="page-break"></div>
+<h2>3. Ten-Point Forensic Blueprint Audit (All Patched in This Repo)</h2>
+<table>
+  <thead>
+    <tr><th style="width:4%">#</th><th style="width:22%">Area</th><th style="width:36%">Defect in Original PDF</th><th style="width:38%">Production Fix Implemented</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>1</td><td>Sprint Runway</td><td>Assumed 10h from 12:48 PM IST</td><td>Compressed to <strong>8.5h (3:05–11:30 PM)</strong> + 7:30 PM scope cut-line</td></tr>
+    <tr><td>2</td><td>Competition</td><td>Claimed 0 Fog Mode entries via GitHub topic only</td><td>Tracked Dec 20 YouTube rivals; doubled down on full moat</td></tr>
+    <tr><td>3</td><td>Math &amp; Rounding</td><td>OCR garbled code; unrounded severity shifted Step 2 by 0.0001</td><td>Clean pure-Python <code>risk_engine.py</code>; locked 4-dec rounded severity</td></tr>
+    <tr><td>4</td><td>Cedar Entities &amp; IDs</td><td>Missing concrete <code>Trip</code> entity &amp; Policy 5 permit; <code>policy0..5</code> IDs</td><td>Added <code>Trip</code> entity + <code>permit-pnr-share-active-trip</code> + <strong><code>@id</code> mapper</strong></td></tr>
+    <tr><td>5</td><td>Bedrock CRIS IAM</td><td>Missing 3rd empty-region ARN; Strands defaulted to streaming</td><td>Added <code>bedrock:::foundation-model/amazon.nova-*</code> + <code>streaming=False</code></td></tr>
+    <tr><td>6</td><td>Open-Meteo Query</td><td>Requested <code>current=visibility</code> without IST timezone</td><td>Fixed to <code>hourly=...&amp;timezone=Asia/Kolkata</code> (metres)</td></tr>
+    <tr><td>7</td><td>AppSync WS Contract</td><td>Omitted CDK DNS/key props &amp; <code>ka</code> watchdog</td><td>Exported <code>httpDns/realtimeDns/attrApiKey</code>; <code>host=httpDns</code>; 60s watchdog</td></tr>
+    <tr><td>8</td><td>SFN <code>resultPath</code></td><td>Missing <code>resultPath</code> risked clobbering <code>tripId</code></td><td>Explicit <code>resultPath</code> on all 5 states/catches + APIGW <code>10 rps</code> throttle</td></tr>
+    <tr><td>9</td><td>Polly Cost Audit</td><td>Undercounted bilingual chars (320 vs ~520/run)</td><td>Updated 500-run gross ceiling: <strong>$5.51 (2.76% of $200)</strong></td></tr>
+    <tr><td>10</td><td>Wheel ABI &amp; Demo</td><td>Unpinned CPython ABI; no fresh-ping comparison</td><td>Pinned Python 3.12 ARM64 + added <strong>"Test Fresh Ping (15m)"</strong> button</td></tr>
+  </tbody>
+</table>
+
+<!-- PAGE 3: AUDIT + GOLDEN MATH -->
+<h2>4. Verified Dec 17 Golden Replay &amp; Freshness-Lock Proof</h2>
+<p>
+  Every equation in <code>backend/src/kohrarelay/risk_engine.py</code> (imports ONLY <code>math</code>) passed
+  <strong>pytest 50/50</strong> verbatim on <code>Bhopal → New Delhi (NDLS) → Dehradun</code>
+  (85m layover, NDLS base transfer 18 ± 6m, elderly mobility 1.5× → <strong>27.0m effective transfer</strong>):
+</p>
+
+<div class="card-svg">
+  <div style="font-size:8.6pt;font-weight:800;color:#0F172A;margin-bottom:4px;">Panel 1: Miss Probability P(miss) vs. Asymmetric Hysteresis Thresholds &nbsp;|&nbsp; Panel 2: Expected Margin &amp; p10–p90 Band</div>
+  <svg viewBox="0 0 740 245" width="100%" style="display:block">
+    <!-- Panel 1 -->
+    <rect x="48" y="16" width="665" height="96" fill="#F8FAFC" rx="5" stroke="#E2E8F0"/>
+    <text x="54" y="12" font-size="8" font-weight="700" fill="#475569">P(miss) %</text>
+    <!-- Thresholds -->
+    <line x1="48" x2="713" y1="44.8" y2="44.8" stroke="#DC2626" stroke-width="1" stroke-dasharray="4 3"/>
+    <text x="708" y="42" font-size="8" fill="#DC2626" font-weight="700" text-anchor="end">70% RED trigger</text>
+    <line x1="48" x2="713" y1="65.9" y2="65.9" stroke="#991B1B" stroke-width="1" stroke-dasharray="3 3"/>
+    <text x="708" y="63" font-size="8" fill="#991B1B" font-weight="700" text-anchor="end">48% Stand-down (age ≤20m)</text>
+    <line x1="48" x2="713" y1="78.4" y2="78.4" stroke="#D97706" stroke-width="1" stroke-dasharray="4 3"/>
+    <text x="708" y="88" font-size="8" fill="#D97706" font-weight="700" text-anchor="end">35% AMBER watch</text>
+    <!-- Data polyline (y = 112 - p*96) -->
+    <polyline fill="none" stroke="#1E3A8A" stroke-width="2.5" points="130,111.8 295,69.0 460,22.0 625,86.6"/>
+    <!-- Nodes -->
+    <circle cx="130" cy="111.8" r="5" fill="#059669" stroke="#fff" stroke-width="1.5"/>
+    <text x="130" y="103" font-size="9" font-weight="700" fill="#059669" text-anchor="middle">0.16% GREEN</text>
+    <circle cx="295" cy="69.0" r="5" fill="#D97706" stroke="#fff" stroke-width="1.5"/>
+    <text x="295" y="60" font-size="9" font-weight="700" fill="#D97706" text-anchor="middle">44.82% AMBER</text>
+    <circle cx="460" cy="22.0" r="5.5" fill="#DC2626" stroke="#fff" stroke-width="1.5"/>
+    <rect x="470" y="13" width="132" height="15" rx="3" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="0.8"/>
+    <text x="536" y="23.5" font-size="8.2" font-weight="800" fill="#991B1B" text-anchor="middle">93.74% RED (Rescue Fired)</text>
+    <circle cx="625" cy="86.6" r="5.5" fill="#DC2626" stroke="#fff" stroke-width="1.5"/>
+    <rect x="556" y="92" width="138" height="16" rx="4" fill="#991B1B"/>
+    <text x="625" y="103" font-size="8.2" font-weight="700" fill="#fff" text-anchor="middle">26.42% · 38m Stale → RED HELD</text>
+
+    <!-- Panel 2: Margin [-80, +70] mapped to y in [224, 134] (90px for 150min => 0.6 px/min; zero at 176) -->
+    <rect x="48" y="134" width="665" height="90" fill="#F8FAFC" rx="5" stroke="#E2E8F0"/>
+    <rect x="48" y="176" width="665" height="48" fill="#FEE2E2" opacity="0.45"/>
+    <line x1="48" x2="713" y1="176" y2="176" stroke="#0F172A" stroke-width="1.2"/>
+    <text x="53" y="173" font-size="7.8" font-weight="700" fill="#0F172A">0m Missed Connection Cutoff</text>
+    <!-- Y ticks -->
+    <text x="42" y="142" font-size="7.5" fill="#64748B" text-anchor="end">+60m</text>
+    <text x="42" y="179" font-size="7.5" fill="#0F172A" font-weight="700" text-anchor="end">0m</text>
+    <text x="42" y="218" font-size="7.5" fill="#64748B" text-anchor="end">-70m</text>
+
+    <!-- Bars: GWL mu=+38.1 (153.1) p10=+21.5 (163.1) p90=+54.7 (143.2) -->
+    <line x1="130" x2="130" y1="143.2" y2="163.1" stroke="#059669" stroke-width="5" stroke-linecap="round" opacity="0.45"/>
+    <circle cx="130" cy="153.1" r="4" fill="#059669"/>
+    <text x="140" y="156" font-size="8" font-weight="700" fill="#065F46">+38.1m (p10 +21.5)</text>
+
+    <!-- AGC mu=+2.5 (174.5) p10=-22.2 (189.3) p90=+27.2 (159.7) -->
+    <line x1="295" x2="295" y1="159.7" y2="189.3" stroke="#D97706" stroke-width="5" stroke-linecap="round" opacity="0.5"/>
+    <circle cx="295" cy="174.5" r="4" fill="#D97706"/>
+    <text x="305" y="168" font-size="8" font-weight="700" fill="#92400E">+2.5m (p10 −22.2)</text>
+
+    <!-- MTJ mu=-37.1 (198.3) p10=-68.0 (216.8) p90=-6.1 (179.7) -->
+    <line x1="460" x2="460" y1="179.7" y2="216.8" stroke="#DC2626" stroke-width="5" stroke-linecap="round" opacity="0.5"/>
+    <circle cx="460" cy="198.3" r="4" fill="#DC2626"/>
+    <text x="470" y="201" font-size="8" font-weight="700" fill="#991B1B">−37.1m (p10 −68.0)</text>
+
+    <!-- PWL mu=+10.1 (169.9) p10=-10.4 (182.2) p90=+30.7 (157.6) -->
+    <line x1="625" x2="625" y1="157.6" y2="182.2" stroke="#DC2626" stroke-width="5" stroke-linecap="round" opacity="0.5"/>
+    <circle cx="625" cy="169.9" r="4" fill="#1E3A8A"/>
+    <text x="615" y="191" font-size="8" font-weight="700" fill="#991B1B" text-anchor="end">p10 −10.4m (&lt;0m!)</text>
+    <text x="634" y="172" font-size="8" font-weight="700" fill="#1E3A8A">+10.1m</text>
+
+    <!-- X Labels -->
+    <g font-size="8.6" font-weight="700" fill="#0F172A" text-anchor="middle">
+      <text x="130" y="238">1. Gwalior (GWL · 5m ping)</text>
+      <text x="295" y="238">2. Agra Cantt (AGC · 25m)</text>
+      <text x="460" y="238">3. Mathura Jn (MTJ · 52m)</text>
+      <text x="625" y="238">4. Palwal (PWL · 38m stale)</text>
+    </g>
+  </svg>
+</div>
+
+<table>
+  <thead>
+    <tr><th>Step</th><th>Station</th><th>Delay / Age / km</th><th>Vis / IMD Band / WMO</th><th>Severity</th><th>P(miss)</th><th>Margin (p10)</th><th>State</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>1</td><td>Gwalior (GWL)</td><td>12m / 5m / 310</td><td>850 m · Shallow · 2</td><td><code>0.2232</code></td><td><code>0.0016</code></td><td><code>+38.1m (+21.5)</code></td><td><span class="badge b-green">GREEN</span></td></tr>
+    <tr><td>2</td><td>Agra Cantt (AGC)</td><td>28m / 25m / 195</td><td>320 m · Moderate · 45</td><td><code>0.6512</code></td><td><code>0.4482</code></td><td><code>+2.5m (−22.2)</code></td><td><span class="badge b-amber">AMBER</span></td></tr>
+    <tr><td>3</td><td>Mathura Jn (MTJ)</td><td>58m / 52m / 141</td><td>48 m · Very Dense · 48</td><td><code>0.9611</code></td><td><code>0.9374</code></td><td><code>−37.1m (−68.0)</code></td><td><span class="badge b-red">RED FIRED</span></td></tr>
+    <tr><td>4</td><td>Palwal (PWL)</td><td>38m / 38m / 60</td><td>240 m · Moderate · 45</td><td><code>0.7182</code></td><td><code>0.2642</code></td><td><code>+10.1m (−10.4)</code></td><td><span class="badge b-red">RED HELD</span></td></tr>
+  </tbody>
+</table>
+
+<div class="page-break"></div>
+<h2>5. Audited 500-Run Cost Model &amp; Bedrock Model Cascade (<code>ap-south-1</code>)</h2>
+<div class="card-svg" style="padding:6px 10px;margin:5px 0 7px 0;">
+  <svg viewBox="0 0 740 155" width="100%" style="display:block;max-height:118px;">
+    <text x="8" y="15" font-size="9.5" font-weight="700" fill="#334155">500-Run ap-south-1 Cost Scenarios (USD)</text>
+    <g font-size="8.8" fill="#334155">
+      <text x="8" y="42">Audited Gross (2 Lite + Paid Polly 520ch)</text>
+      <rect x="235" y="31" width="60" height="15" rx="2" fill="#2563EB"/>
+      <rect x="295" y="31" width="200" height="15" rx="2" fill="#F59E0B"/>
+      <rect x="495" y="31" width="6" height="15" rx="2" fill="#64748B"/>
+      <text x="508" y="42" font-weight="800">$5.51 (2.76% of $200)</text>
+
+      <text x="8" y="68">Original PDF Gross (320ch Polly)</text>
+      <rect x="235" y="57" width="60" height="15" rx="2" fill="#2563EB"/>
+      <rect x="295" y="57" width="123" height="15" rx="2" fill="#FB923C"/>
+      <rect x="418" y="57" width="6" height="15" rx="2" fill="#64748B"/>
+      <text x="431" y="68" font-weight="700">$3.91 (undercounted HI)</text>
+
+      <text x="8" y="94">Free-Tier Net (Nova 2 Lite + Free Polly)</text>
+      <rect x="235" y="83" width="60" height="15" rx="2" fill="#2563EB"/>
+      <rect x="295" y="83" width="6" height="15" rx="2" fill="#64748B"/>
+      <text x="308" y="94" font-weight="700">$1.35</text>
+
+      <text x="8" y="120">Free-Tier Net (Nova Lite 1.0 + Free Polly)</text>
+      <rect x="235" y="109" width="8" height="15" rx="2" fill="#2563EB"/>
+      <rect x="243" y="109" width="6" height="15" rx="2" fill="#64748B"/>
+      <text x="256" y="120" font-weight="700">$0.26</text>
+
+      <text x="8" y="144" fill="#065F46" font-weight="700">Post-Hackathon Idle Cost</text>
+      <text x="235" y="144" font-weight="800" fill="#065F46">$0.00 / month (100% pay-per-use serverless)</text>
+    </g>
+    <!-- Legend -->
+    <rect x="570" y="128" width="9" height="9" fill="#2563EB"/><text x="583" y="136" font-size="7.5" fill="#475569">Bedrock</text>
+    <rect x="625" y="128" width="9" height="9" fill="#F59E0B"/><text x="638" y="136" font-size="7.5" fill="#475569">Polly</text>
+    <rect x="668" y="128" width="9" height="9" fill="#64748B"/><text x="681" y="136" font-size="7.5" fill="#475569">Core Infra</text>
+  </svg>
+  <div style="font-size:6.9pt;color:#64748B;margin-top:3px;">Bedrock Cascade: <code>global.amazon.nova-2-lite-v1:0</code> ($0.30/$2.50 upper-bound tracker estimate) → <code>apac.amazon.nova-lite-v1:0</code> ($0.06/$0.24 AWS-published) → explicit <code>deterministic_fallback_bedrock_unavailable</code>.</div>
+</div>
+
+<!-- PAGE 4 CONTINUES -->
+<style>
+  .p4 table { font-size: 7.15pt; margin: 4px 0 6px 0; }
+  .p4 th, .p4 td { padding: 2.6px 5px; line-height: 1.28; }
+  .p4 h2 { margin: 8px 0 5px 0; font-size: 11.4pt; }
+  .p4 h3 { margin: 5px 0 3px 0; font-size: 9pt; }
+  .p4 ul.tight li { font-size: 7.45pt; margin-bottom: 2px; line-height: 1.3; }
+  .p4 .footer-note { font-size: 6.8pt; margin-top: 7px; padding-top: 4px; }
+</style>
+<div class="p4">
+<h2>6. Delivered Monorepo Inventory &amp; Verification Results</h2>
+<table>
+  <thead>
+    <tr><th style="width:30%">Artifact / Path</th><th style="width:18%">Stack</th><th style="width:52%">Verified Status &amp; Contents</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>backend/src/kohrarelay/risk_engine.py</code></td><td>Pure Python</td><td>Only <code>import math</code>; passes 4/4 golden Dec 17 steps + edge &amp; sweep tests</td></tr>
+    <tr><td><code>backend/policies/kohrarelay.cedar</code> + <code>policy_guard.py</code></td><td>AWS Cedar (Rust)</td><td>6 <code>@id</code> rules; <code>cedarpy 4.12.2</code> live tests 9/9 passing (incl. fail-closed syntax error)</td></tr>
+    <tr><td><code>backend/src/kohrarelay/weather_client.py</code></td><td>Open-Meteo</td><td>Hourly <code>Asia/Kolkata</code> visibility (m) + graceful <code>WEATHER_FALLBACK</code></td></tr>
+    <tr><td><code>backend/src/kohrarelay/rescue_agent.py</code></td><td>Strands + Bedrock</td><td>3-tier cascade, non-streaming, Cedar-gated <code>@tool</code>, Devanagari HI brief</td></tr>
+    <tr><td><code>backend/src/kohrarelay/voice_brief.py</code> + <code>store.py</code> + <code>events_publisher.py</code></td><td>Polly / S3 / DDB / AppSync</td><td>Kajal EN/HI MP3, 15m presigned URLs, 7d TTL, conditional lock, <code>POST /event</code></td></tr>
+    <tr><td><code>backend/src/kohrarelay/handlers/*.py</code> + <code>local_server.py</code></td><td>Lambda / Local</td><td>All 9 API GW routes + 5 SFN tasks + GSI1 poller + zero-AWS local server</td></tr>
+    <tr><td><code>infra/lib/kohrarelay-stack.ts</code></td><td>AWS CDK v2 TS</td><td>12 AWS services in <code>ap-south-1</code>, 3-ARN CRIS IAM, APIGW throttle, 5-widget CW Ops</td></tr>
+    <tr><td><code>frontend/src/*</code></td><td>React 18 + Vite + TW</td><td>Zero-login SPA built cleanly (<code>263 kB</code> JS, 0 TS errors)</td></tr>
+    <tr><td><code>README.md</code>, <code>PROMPT.md</code>, <code>BLUEPRINT.md</code>, <code>docs/*</code></td><td>Docs &amp; Prompts</td><td>Reconciled blueprint, copy-paste Master Prompt, writeup, 2:50 demo script, PDF</td></tr>
+  </tbody>
+</table>
+
+<h2>7. Compressed 8.5-Hour Sprint Plan &amp; 2:50 YouTube Demo Script</h2>
+<div class="two-col">
+  <div>
+    <h3>Sprint Timeline (3:05 PM – 11:30 PM IST)</h3>
+    <table style="font-size:7.4pt">
+      <thead><tr><th>IST Window</th><th>Milestone</th></tr></thead>
+      <tbody>
+        <tr><td><strong>3:05–3:25 PM</strong></td><td>SheerID check, GitHub repo, <code>cdk bootstrap</code></td></tr>
+        <tr><td><strong>3:25–4:35 PM</strong></td><td>Gate 1: Core + Cedar + pytest (<strong>DONE ✓</strong>)</td></tr>
+        <tr><td><strong>4:35–6:30 PM</strong></td><td>Gate 2–3: ARM64 bundle, <code>cdk deploy</code>, <code>smoke_live.py</code></td></tr>
+        <tr><td><strong>6:30–8:30 PM</strong></td><td>Gate 4: Amplify deploy + incognito check</td></tr>
+        <tr><td><strong>8:30–9:30 PM</strong></td><td>CloudWatch Ops, README, zero-secret scan</td></tr>
+        <tr><td><strong>9:30–10:50 PM</strong></td><td>Record &amp; verify signed-out <strong>2:50</strong> YouTube video</td></tr>
+        <tr><td><strong>10:50–11:30 PM</strong></td><td>Submit at <code>wemakedevs.org/aws/winter/submit</code></td></tr>
+      </tbody>
+    </table>
+    <div class="callout" style="font-size:7.6pt">
+      <strong>7:30 PM Cut-Line:</strong> Cut optional EventBridge poller &amp; custom trip form first. Fiercely protect Dec 17 Replay, Palwal 15m fresh toggle, SFN 90s escalation, Cedar DENY probe, Polly Kajal audio, and AWS Console proof.
+    </div>
+  </div>
+  <div>
+    <h3>High-Impact 2:50 YouTube Shot Sequence</h3>
+    <table style="font-size:7.4pt">
+      <thead><tr><th>Time</th><th>On-Screen Beat</th></tr></thead>
+      <tbody>
+        <tr><td><strong>0:00–0:25</strong></td><td>Dec 17 600 m Delhi fog → Live Amplify URL (zero login)</td></tr>
+        <tr><td><strong>0:25–1:05</strong></td><td>GWL → AGC → MTJ (93.7%) → PWL stale RED held → <strong>"Test Fresh Ping (15m)"</strong></td></tr>
+        <tr><td><strong>1:05–1:40</strong></td><td>Rescue Card badge + 4s Hindi Polly Kajal + Cedar <code>cancel_ticket → DENY</code></td></tr>
+        <tr><td><strong>1:40–2:15</strong></td><td>Split Passenger + Family WS → 90s timeout → Family Acknowledge</td></tr>
+        <tr><td><strong>2:15–2:45</strong></td><td>Live <code>ap-south-1</code> Console: SFN Graph, DDB TTL/AUDIT#, S3, CloudWatch</td></tr>
+        <tr><td><strong>2:45–2:50</strong></td><td>Honest Limits slide (no public IRCTC PNR API) + GitHub link</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<h2>8. Final Pre-Submit Checklist &amp; Mandatory AI Disclosure</h2>
+<ul class="tight">
+  <li>&#9744; Individual WeMakeDevs registration + verified (or open-ticket) SheerID student profile on AWS Builder Center (photo &amp; bio complete).</li>
+  <li>&#9744; Public GitHub repo with architecture diagram, honest limits, <strong>zero <code>.env</code>/secrets</strong>, and all commits strictly within <strong>Dec 17–20, 2026</strong>.</li>
+  <li>&#9744; Live Amplify URL + YouTube demo (<strong>strictly &lt;3:00</strong>, Public/Unlisted, visibly showing AWS Console) both tested in a <strong>signed-out incognito window</strong>.</li>
+  <li>&#9744; Mandatory AI Coding Tools Disclosure included in both <code>README.md</code> and the submission form (currently lists <strong>Antigravity / Gemini Helium</strong> — append any additional tools used during cloud deployment).</li>
+</ul>
+
+<div class="footer-note">
+  <strong>Sources &amp; Disclaimers:</strong> Synthesized from WeMakeDevs Winter Hacks 2026 (<code>wemakedevs.org/aws/winter</code>),
+  Environmental Hacks Winners Showcase (<code>wemakedevs.org/aws/env/projects</code>), First Commit recap, AWS Bedrock / AppSync Events / CDK v2 docs,
+  Open-Meteo docs, and the two uploaded Winter Hacks research &amp; audit PDFs. IMD visibility bands are standard; KohraRelay's delay penalty
+  (<code>0.28 min/km</code>), staleness variance, and hysteresis thresholds are calibrated engineering heuristics, not an official Indian Railways formula.
+</div>
+</div>
+
+</body>
+</html>

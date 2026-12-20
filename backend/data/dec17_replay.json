@@ -1,0 +1,116 @@
+{
+  "replay_id": "REPLAY_DEC17",
+  "title": "Dec 17, 2026 Fog Night — Bhopal -> New Delhi (NDLS) -> Dehradun",
+  "description": "Curated 4-checkpoint winter fog replay reflecting Dec 17, 2026 North India radiation fog (Delhi visibility dropped to 600 m at Safdarjung / 1,000 m at Palam with IMD yellow alerts across 11 districts). Train delay telemetry is simulated for replay; live Open-Meteo weather can be toggled separately.",
+  "trip": {
+    "corridor_id": "BPL-NDLS-DDN",
+    "leg1": "Bhopal -> NDLS (Winter Express Sample)",
+    "leg2": "NDLS -> Dehradun (Connecting Express Sample)",
+    "hub_code": "NDLS",
+    "destination": "DDN",
+    "layover_min": 85,
+    "station_base_transfer_min": 18,
+    "station_transfer_std_min": 6,
+    "mobility": "elderly",
+    "mobility_multiplier": 1.5,
+    "privacy_quiet_mode": true,
+    "family_auto_notify": false,
+    "trip_active": true
+  },
+  "checkpoints": [
+    {
+      "step": 1,
+      "station_code": "GWL",
+      "station_name": "Gwalior Junction",
+      "label": "T-4h00m · Fresh 5m ping · Shallow fog",
+      "t_minus": "T-4h00m",
+      "reported_delay_min": 12,
+      "telemetry_age_min": 5,
+      "remaining_distance_km": 310,
+      "minutes_to_leg2_cutoff": 250,
+      "weather": {
+        "visibility_m": 850,
+        "temp_c": 9.2,
+        "dew_point_c": 7.8,
+        "wind_kmh": 7.0,
+        "weather_code": 2
+      },
+      "narrative": "Fresh 5-minute GPS ping outside Gwalior. Shallow fog (850 m), ample buffer (+38.1 min expected margin). Privacy Quiet Mode keeps PNR masked."
+    },
+    {
+      "step": 2,
+      "station_code": "AGC",
+      "station_name": "Agra Cantt",
+      "label": "T-2h30m · 25m ping · Moderate fog",
+      "t_minus": "T-2h30m",
+      "reported_delay_min": 28,
+      "telemetry_age_min": 25,
+      "remaining_distance_km": 195,
+      "minutes_to_leg2_cutoff": 160,
+      "weather": {
+        "visibility_m": 320,
+        "temp_c": 7.0,
+        "dew_point_c": 6.2,
+        "wind_kmh": 4.5,
+        "weather_code": 45
+      },
+      "narrative": "Moderate radiation fog (320 m, WMO 45) across Agra-Mathura belt. Miss risk climbs to 44.8%, triggering AMBER watch so alternate options stay visible."
+    },
+    {
+      "step": 3,
+      "station_code": "MTJ",
+      "station_name": "Mathura Junction",
+      "label": "T-1h30m · 52m stale ping · Very dense fog",
+      "t_minus": "T-1h30m",
+      "reported_delay_min": 58,
+      "telemetry_age_min": 52,
+      "remaining_distance_km": 141,
+      "minutes_to_leg2_cutoff": 95,
+      "weather": {
+        "visibility_m": 48,
+        "temp_c": 5.1,
+        "dew_point_c": 5.0,
+        "wind_kmh": 2.0,
+        "weather_code": 48
+      },
+      "narrative": "Very dense fog (48 m, WMO 48) and 52-minute stale telemetry drive miss risk to 93.7%. Hysteresis transitions to RED and launches the AWS Step Functions Rescue Workflow."
+    },
+    {
+      "step": 4,
+      "station_code": "PWL",
+      "station_name": "Palwal (38m stale ping)",
+      "label": "T-1h10m · 38m stale optimistic ping · RED HELD",
+      "t_minus": "T-1h10m",
+      "reported_delay_min": 38,
+      "telemetry_age_min": 38,
+      "remaining_distance_km": 60,
+      "minutes_to_leg2_cutoff": 75,
+      "weather": {
+        "visibility_m": 240,
+        "temp_c": 6.0,
+        "dew_point_c": 5.4,
+        "wind_kmh": 4.0,
+        "weather_code": 45
+      },
+      "narrative": "Signature Freshness-Lock demo: even though an optimistic update drops point risk to 26.4%, the ping is 38 min stale (>20 min lock) and p10 downside margin remains -10.4 min. Hysteresis REFUSES to false-clear RED."
+    }
+  ],
+  "fresh_ping_demo": {
+    "station_code": "PWL",
+    "station_name": "Palwal (15m fresh ping)",
+    "label": "T-1h10m · 15m fresh ping · Lock released RED -> AMBER",
+    "t_minus": "T-1h10m",
+    "reported_delay_min": 38,
+    "telemetry_age_min": 15,
+    "remaining_distance_km": 60,
+    "minutes_to_leg2_cutoff": 75,
+    "weather": {
+      "visibility_m": 240,
+      "temp_c": 6.0,
+      "dew_point_c": 5.4,
+      "wind_kmh": 4.0,
+      "weather_code": 45
+    },
+    "narrative": "Same Palwal delay (38 min) confirmed by a fresh 15-minute ping (<=20 min freshness threshold). Hysteresis cleanly steps down RED -> AMBER."
+  }
+}

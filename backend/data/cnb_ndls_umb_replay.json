@@ -1,0 +1,116 @@
+{
+  "replay_id": "REPLAY_CNB_UMB",
+  "title": "Fog Night Corridor #2 — Kanpur (CNB) -> New Delhi (NDLS) -> Ambala (UMB)",
+  "description": "Curated 4-checkpoint North India fog-belt replay along the Kanpur–Aligarh–Ghaziabad–Anand Vihar/NDLS–Ambala trunk route. Train delay telemetry is simulated for replay; live Open-Meteo weather can be toggled separately.",
+  "trip": {
+    "corridor_id": "CNB-NDLS-UMB",
+    "leg1": "Kanpur Central -> NDLS (12419 Gomti Express Sample)",
+    "leg2": "NDLS -> Ambala Cantt (12011 Kalka Shatabdi Sample)",
+    "hub_code": "NDLS",
+    "destination": "UMB",
+    "layover_min": 75,
+    "station_base_transfer_min": 18,
+    "station_transfer_std_min": 6,
+    "mobility": "family_luggage",
+    "mobility_multiplier": 1.35,
+    "privacy_quiet_mode": true,
+    "family_auto_notify": false,
+    "trip_active": true
+  },
+  "checkpoints": [
+    {
+      "step": 1,
+      "station_code": "CNB",
+      "station_name": "Kanpur Outer / Etawah Belt",
+      "label": "T-4h40m · Fresh 6m ping · Shallow fog",
+      "t_minus": "T-4h40m",
+      "reported_delay_min": 10,
+      "telemetry_age_min": 6,
+      "remaining_distance_km": 315,
+      "minutes_to_leg2_cutoff": 280,
+      "weather": {
+        "visibility_m": 900,
+        "temp_c": 9.1,
+        "dew_point_c": 7.6,
+        "wind_kmh": 6.8,
+        "weather_code": 2
+      },
+      "narrative": "Fresh 6-minute ping leaving Kanpur belt. Shallow fog (900 m), comfortable buffer (+33.7 min expected margin, p10 +17.9 min). Privacy Quiet Mode keeps PNR masked."
+    },
+    {
+      "step": 2,
+      "station_code": "ALJN",
+      "station_name": "Aligarh Junction",
+      "label": "T-2h30m · 24m ping · Moderate fog",
+      "t_minus": "T-2h30m",
+      "reported_delay_min": 30,
+      "telemetry_age_min": 24,
+      "remaining_distance_km": 126,
+      "minutes_to_leg2_cutoff": 150,
+      "weather": {
+        "visibility_m": 320,
+        "temp_c": 6.7,
+        "dew_point_c": 5.9,
+        "wind_kmh": 4.0,
+        "weather_code": 45
+      },
+      "narrative": "Moderate Doab radiation fog (320 m, WMO 45) past Aligarh. Miss risk climbs to 43.5% (expected margin +2.7 min, p10 -18.3 min), triggering AMBER watch."
+    },
+    {
+      "step": 3,
+      "station_code": "GZB",
+      "station_name": "Ghaziabad Junction",
+      "label": "T-1h25m · 48m stale ping · Very dense fog",
+      "t_minus": "T-1h25m",
+      "reported_delay_min": 62,
+      "telemetry_age_min": 48,
+      "remaining_distance_km": 26,
+      "minutes_to_leg2_cutoff": 85,
+      "weather": {
+        "visibility_m": 42,
+        "temp_c": 4.9,
+        "dew_point_c": 4.8,
+        "wind_kmh": 1.8,
+        "weather_code": 48
+      },
+      "narrative": "Very dense fog (42 m, WMO 48) and 48-minute stale telemetry push miss risk to 87.2% (margin -18.2 min, p10 -38.7 min). Hysteresis transitions to RED and launches Rescue Workflow."
+    },
+    {
+      "step": 4,
+      "station_code": "ANVT",
+      "station_name": "Anand Vihar / NDLS Outer (34m stale)",
+      "label": "T-1h05m · 34m stale optimistic ping · RED HELD",
+      "t_minus": "T-1h05m",
+      "reported_delay_min": 38,
+      "telemetry_age_min": 34,
+      "remaining_distance_km": 12,
+      "minutes_to_leg2_cutoff": 65,
+      "weather": {
+        "visibility_m": 260,
+        "temp_c": 5.8,
+        "dew_point_c": 5.2,
+        "wind_kmh": 3.5,
+        "weather_code": 45
+      },
+      "narrative": "Freshness-Lock demo on CNB-NDLS-UMB: point miss risk drops to 22.4%, but telemetry is 34 min stale (>20 min lock) and p10 downside margin is -7.4 min. Hysteresis holds RED."
+    }
+  ],
+  "fresh_ping_demo": {
+    "station_code": "ANVT",
+    "station_name": "Anand Vihar / NDLS Outer (14m fresh)",
+    "label": "T-1h05m · 14m fresh ping · Lock released RED -> AMBER",
+    "t_minus": "T-1h05m",
+    "reported_delay_min": 38,
+    "telemetry_age_min": 14,
+    "remaining_distance_km": 12,
+    "minutes_to_leg2_cutoff": 65,
+    "weather": {
+      "visibility_m": 260,
+      "temp_c": 5.8,
+      "dew_point_c": 5.2,
+      "wind_kmh": 3.5,
+      "weather_code": 45
+    },
+    "narrative": "Same Anand Vihar / NDLS Outer delay (38 min) confirmed by a fresh 14-minute ping (<=20 min lock). Hysteresis cleanly steps down RED -> AMBER."
+  }
+}

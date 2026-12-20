@@ -1,0 +1,7 @@
+{
+  "app": "npx ts-node --prefer-ts-exts bin/kohrarelay.ts",
+  "context": {
+    "ackTimeoutSec": 90,
+    "enableScheduler": true
+  }
+}
