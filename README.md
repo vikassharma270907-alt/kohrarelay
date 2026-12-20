@@ -1,8 +1,8 @@
 # KohraRelay — Winter Fog Train-Connection Rescue & Bilingual Family Relay
 
 > **WeMakeDevs × AWS Winter Hacks 2026** (Bharat Builds Tour — Stop 3)  
-> **Region:** `ap-south-1` (Asia Pacific — Mumbai) · **Post-Hackathon Idle Cost:** `$0.00/month`  
-> **Live Demo Mode:** Zero-login **Dec 17 Fog Night Replay** (`BPL → NDLS → DDN` & `CNB → NDLS → UMB`)
+> **Live App (Zero Login):** **https://main.d63d1fshq3nyp.amplifyapp.com** · **Region:** `ap-south-1` (Mumbai) · **Idle Cost:** `$0.00/month`  
+> **Live API:** `https://2b1t6y82pf.execute-api.ap-south-1.amazonaws.com` · **Corridors:** `BPL → NDLS → DDN` & `CNB → NDLS → UMB`
 
 [![Pure Core Tests](https://img.shields.io/badge/pytest-52%2F52%20passing-10b981)](#4-local-quickstart--verification)
 [![Backtest FNR](https://img.shields.io/badge/false--clear%20rate-18.8%25%20vs%2081.2%25-2563eb)](EVALUATION.md)
