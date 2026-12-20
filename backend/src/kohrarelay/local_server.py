@@ -52,7 +52,10 @@ MAX_BODY_BYTES = 65536
 _IST = timezone(timedelta(hours=5, minutes=30))
 _VALID_ACTORS = ("passenger", "family")
 _ACTION_RE = re.compile(r"^[A-Za-z0-9_:-]{1,64}$")
-_SAFE_TRIP_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+_SAFE_TRIP_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,56}$")
+_VALID_RISK_STATES = {"GREEN", "AMBER", "RED"}
+_EMAIL_RE = re.compile(r"^[^@\s\r\n]+@[^@\s\r\n]+\.[^@\s\r\n]+$")
+_LOCAL_ALLOWED_ORIGINS = {"http://localhost:5173", "http://127.0.0.1:5173"}
 
 _LOCK = threading.Lock()
 _TRIPS: dict[str, dict[str, Any]] = {}
@@ -150,10 +153,12 @@ def _validate_ack_note(raw: Any) -> str | None:
 def _validate_email(raw: Any) -> str:
     if raw is None:
         return ""
-    email = str(raw).strip()
+    if not isinstance(raw, str):
+        raise _ValidationError("family_email", "must be a string")
+    email = raw.strip()
     if not email:
         return ""
-    if len(email) > 254 or "@" not in email or " " in email:
+    if len(email) > 254 or not _EMAIL_RE.match(email):
         raise _ValidationError("family_email", "must be a valid email address")
     return email
 
@@ -168,12 +173,13 @@ def _schedule_local_timeout(trip_id: str, rescue_id: str, timeout_sec: float = f
             rescue = next((r for r in rescues if r["rescue_id"] == rescue_id), None)
             if not rescue or rescue["status"] != "OPEN":
                 return
-            trip = _TRIPS.get(trip_id, {"trip_id": trip_id, "trip_active": True})
+            trip = _TRIPS.get(trip_id, {"trip_id": trip_id, "trip_active": False, "risk_state": "GREEN"})
+            live_risk_state = str(trip.get("risk_state") or "GREEN").strip().upper()
             decision = check_cedar_allowed(
                 'Agent::"kohrarelay-planner"',
                 'Action::"escalate_family_relay"',
                 trip,
-                {"risk_state": "RED", "passenger_ack_timed_out": True},
+                {"risk_state": live_risk_state, "passenger_ack_timed_out": True},
             )
             _AUDITS.setdefault(trip_id, []).insert(
                 0,
@@ -216,6 +222,8 @@ def _enrich_local_rescue(rescue: dict[str, Any]) -> dict[str, Any]:
 
 
 class LocalHandler(BaseHTTPRequestHandler):
+    timeout = 10
+
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
 
@@ -223,7 +231,12 @@ class LocalHandler(BaseHTTPRequestHandler):
         data = json.dumps(body, default=str).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        origin = self.headers.get("Origin", "")
+        if origin in _LOCAL_ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Headers", "content-type,authorization")
         self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
         self.send_header("Content-Length", str(len(data)))
@@ -291,6 +304,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                     if not trip:
                         return self._send(404, {"error": "trip_not_found"})
                     trip_copy = copy.deepcopy(trip)
+                    has_email = bool(trip_copy.pop("family_email", ""))
+                    trip_copy["has_family_email"] = has_email
                     pings = copy.deepcopy(_PINGS.get(trip_id, []))
                     rescues = [_enrich_local_rescue(r) for r in _RESCUES.get(trip_id, [])]
                     audits = copy.deepcopy(_AUDITS.get(trip_id, []))
@@ -595,46 +610,12 @@ class LocalHandler(BaseHTTPRequestHandler):
                         if hys["trigger_rescue_workflow"] and not trip.get("active_rescue_id"):
                             rescue_id = f"rsc-{uuid.uuid4().hex[:8]}"
                             trip["active_rescue_id"] = rescue_id
-                            options = filter_alternates(
-                                trip["hub_code"], trip.get("destination", "DDN"), trip.get("mobility", "elderly")
-                            )
-                            risk_for_plan = {
-                                **risk,
-                                **hys,
-                                "state": hys["new_state"],
-                                "reported_delay_min": delay_min,
-                            }
-                            plan_started = time.perf_counter()
-                            trip_for_plan = {**trip, "linked_pnr": linked_pnr}
-                            plan = _deterministic_template_plan(trip_for_plan, risk_for_plan, fog_out, options)
-                            plan = _enrich_plan(plan, trip_for_plan, risk_for_plan, fog_out, options)
-                            verification = verify_plan_numbers(plan, options, risk_for_plan, fog_out)
-                            plan.update(verification)
-                            plan["plan_source"] = "deterministic_fallback_bedrock_unavailable"
-                            plan["fallback_reason"] = "Local demo server (no AWS Bedrock credentials configured)"
-                            plan["alert_expiry"] = alert_expiry
-                            plan["tdr_advisory"] = tdr_advisory
-                            plan["telemetry"] = {
-                                "latency_ms": max(0, int(round((time.perf_counter() - plan_started) * 1000.0))),
-                                "input_tokens": None,
-                                "output_tokens": None,
-                                "est_cost_usd": 0.0,
-                                "model_id": None,
-                                "is_fallback": True,
-                            }
-                            plan["trace"] = [
-                                {"step": "Risk Engine", "status": "ok", "detail": f"p_miss={round(float(risk['p_miss']) * 100, 1)}% -> {hys['new_state']}"},
-                                {"step": "Cedar Guard", "status": "allow", "detail": "lookup_alternates ALLOW"},
-                                {"step": "Tool: alternates", "status": "ok", "detail": f"{len(options)} verified options"},
-                                {"step": "Verifier", "status": "ok" if verification["numbers_verified"] else "warn", "detail": verification["verified_facts_label"]},
-                                {"step": "Model/Fallback", "status": "fallback", "detail": "deterministic_fallback_bedrock_unavailable"},
-                                {"step": "Polly", "status": "skipped", "detail": "local_no_s3_bucket"},
-                            ]
+                            # Gate lookup_alternates BEFORE calling filter_alternates / building plan.
                             c_dec = check_cedar_allowed(
                                 'Agent::"kohrarelay-planner"',
                                 'Action::"lookup_alternates"',
                                 trip,
-                                {"risk_state": "RED"},
+                                {"risk_state": hys["new_state"]},
                             )
                             _AUDITS[trip_id].insert(
                                 0,
@@ -645,61 +626,113 @@ class LocalHandler(BaseHTTPRequestHandler):
                                     "decision": c_dec["decision"],
                                     "policy_ids": c_dec["policy_ids"],
                                     "reason": c_dec["reason"],
-                                    "context_snapshot": {"risk_state": "RED"},
+                                    "context_snapshot": {"risk_state": hys["new_state"]},
                                 },
                             )
-                            n_dec = check_cedar_allowed(
-                                'Agent::"kohrarelay-planner"',
-                                'Action::"notify_passenger"',
-                                trip,
-                                {"risk_state": "RED", "passenger_ack_timed_out": False},
-                            )
-                            _AUDITS[trip_id].insert(
-                                0,
-                                {
-                                    "timestamp": _now_iso(),
-                                    "principal": 'Agent::"kohrarelay-planner"',
-                                    "action": 'Action::"notify_passenger"',
-                                    "decision": n_dec["decision"],
-                                    "policy_ids": n_dec["policy_ids"],
-                                    "reason": n_dec["reason"],
-                                    "context_snapshot": {"risk_state": "RED", "stage": "passenger_notify"},
-                                },
-                            )
-                            if n_dec["allowed"]:
-                                _RESCUES[trip_id].insert(
-                                    0,
-                                    {
-                                        "rescue_id": rescue_id,
-                                        "status": "OPEN",
-                                        "task_token": f"local-tok-{uuid.uuid4().hex[:8]}",
-                                        "opened_at": _now_iso(),
-                                        "ack_timeout_sec": int(timeout_sec),
-                                        "audio_url_en": None,
-                                        "audio_url_hi": None,
-                                        "plan_json": plan,
-                                        "plan_source": plan["plan_source"],
-                                        "voice_status": "browser_speech_fallback",
-                                    },
-                                )
-                                rescue_launched = True
-                                rescue_to_schedule = (rescue_id, timeout_sec)
-                            else:
+                            if not c_dec["allowed"]:
                                 trip.pop("active_rescue_id", None)
                                 _RESCUES[trip_id].insert(
                                     0,
                                     {
                                         "rescue_id": rescue_id,
                                         "status": "CEDAR_DENIED",
-                                        "cedar_reason": n_dec.get("reason", "CEDAR_DENY"),
+                                        "cedar_reason": c_dec.get("reason", "CEDAR_DENY"),
                                         "ack_timeout_sec": int(timeout_sec),
                                         "audio_url_en": None,
                                         "audio_url_hi": None,
-                                        "plan_json": plan,
-                                        "plan_source": plan["plan_source"],
-                                        "voice_status": "browser_speech_fallback",
+                                        "plan_source": "cedar_denied",
+                                        "voice_status": "skipped",
                                     },
                                 )
+                            else:
+                                effective_mob = trip.get("mobility", "elderly")
+                                options = filter_alternates(
+                                    trip["hub_code"], trip.get("destination", "DDN"), effective_mob
+                                )
+                                risk_for_plan = {
+                                    **risk,
+                                    **hys,
+                                    "state": hys["new_state"],
+                                    "reported_delay_min": delay_min,
+                                }
+                                plan_started = time.perf_counter()
+                                trip_for_plan = {**trip, "linked_pnr": linked_pnr, "mobility_multiplier": mob_mult}
+                                plan = _deterministic_template_plan(trip_for_plan, risk_for_plan, fog_out, options)
+                                plan = _enrich_plan(plan, trip_for_plan, risk_for_plan, fog_out, options)
+                                verification = verify_plan_numbers(plan, options, risk_for_plan, fog_out)
+                                plan.update(verification)
+                                plan["plan_source"] = "deterministic_fallback_bedrock_unavailable"
+                                plan["fallback_reason"] = "Local demo server (no AWS Bedrock credentials configured)"
+                                plan["alert_expiry"] = alert_expiry
+                                plan["tdr_advisory"] = tdr_advisory
+                                plan["telemetry"] = {
+                                    "latency_ms": max(0, int(round((time.perf_counter() - plan_started) * 1000.0))),
+                                    "input_tokens": None,
+                                    "output_tokens": None,
+                                    "est_cost_usd": 0.0,
+                                    "model_id": None,
+                                    "is_fallback": True,
+                                }
+                                plan["trace"] = [
+                                    {"step": "Risk Engine", "status": "ok", "detail": f"p_miss={round(float(risk['p_miss']) * 100, 1)}% -> {hys['new_state']}"},
+                                    {"step": "Cedar Guard", "status": "allow", "detail": f"lookup_alternates {c_dec['decision']}"},
+                                    {"step": "Tool: alternates", "status": "ok", "detail": f"{len(options)} verified options"},
+                                    {"step": "Verifier", "status": "ok" if verification["numbers_verified"] else "warn", "detail": verification["verified_facts_label"]},
+                                    {"step": "Model/Fallback", "status": "fallback", "detail": "deterministic_fallback_bedrock_unavailable"},
+                                    {"step": "Polly", "status": "skipped", "detail": "local_no_s3_bucket"},
+                                ]
+                                n_dec = check_cedar_allowed(
+                                    'Agent::"kohrarelay-planner"',
+                                    'Action::"notify_passenger"',
+                                    trip,
+                                    {"risk_state": hys["new_state"], "passenger_ack_timed_out": False},
+                                )
+                                _AUDITS[trip_id].insert(
+                                    0,
+                                    {
+                                        "timestamp": _now_iso(),
+                                        "principal": 'Agent::"kohrarelay-planner"',
+                                        "action": 'Action::"notify_passenger"',
+                                        "decision": n_dec["decision"],
+                                        "policy_ids": n_dec["policy_ids"],
+                                        "reason": n_dec["reason"],
+                                        "context_snapshot": {"risk_state": hys["new_state"], "stage": "passenger_notify"},
+                                    },
+                                )
+                                if n_dec["allowed"]:
+                                    _RESCUES[trip_id].insert(
+                                        0,
+                                        {
+                                            "rescue_id": rescue_id,
+                                            "status": "OPEN",
+                                            "task_token": f"local-tok-{uuid.uuid4().hex[:8]}",
+                                            "opened_at": _now_iso(),
+                                            "ack_timeout_sec": int(timeout_sec),
+                                            "audio_url_en": None,
+                                            "audio_url_hi": None,
+                                            "plan_json": plan,
+                                            "plan_source": plan["plan_source"],
+                                            "voice_status": "browser_speech_fallback",
+                                        },
+                                    )
+                                    rescue_launched = True
+                                    rescue_to_schedule = (rescue_id, timeout_sec)
+                                else:
+                                    trip.pop("active_rescue_id", None)
+                                    _RESCUES[trip_id].insert(
+                                        0,
+                                        {
+                                            "rescue_id": rescue_id,
+                                            "status": "CEDAR_DENIED",
+                                            "cedar_reason": n_dec.get("reason", "CEDAR_DENY"),
+                                            "ack_timeout_sec": int(timeout_sec),
+                                            "audio_url_en": None,
+                                            "audio_url_hi": None,
+                                            "plan_json": plan,
+                                            "plan_source": plan["plan_source"],
+                                            "voice_status": "browser_speech_fallback",
+                                        },
+                                    )
 
                     if rescue_to_schedule is not None:
                         _schedule_local_timeout(trip_id, rescue_to_schedule[0], rescue_to_schedule[1])
@@ -752,10 +785,24 @@ class LocalHandler(BaseHTTPRequestHandler):
                     ticket_fare = _bounded_float(body, "ticket_fare_inr", 1450.0, 100.0, 50000.0)
                     leg2_delay = _bounded_float(body, "leg2_delay_min", 0.0, 0.0, 720.0)
                     fog_sev = _bounded_float(body, "corridor_fog_severity", ref_fog_sev, 0.0, 1.0)
-                    if "visibility_m" in body:
+                    if "corridor_fog_severity" not in body and body.get("visibility_m") is not None:
                         vis_m = _bounded_float(body, "visibility_m", 240.0, 0.0, 20000.0)
-                        fog_sev = float(compute_fog_severity(vis_m, 6.0, 5.4, 4.0, 45)["severity"])
+                        wmo_code = 45 if vis_m <= 1000.0 else 2
+                        fog_sev = float(compute_fog_severity(vis_m, 6.0, 5.4, 4.0, wmo_code)["severity"])
 
+                    focus_mob = trip_snap.get("mobility_multiplier", trip_snap.get("mobility", "elderly"))
+                    swept_risk = compute_connection_risk(
+                        scheduled_layover_min=layover_min,
+                        reported_delay_min=delay_min,
+                        telemetry_age_min=age_min,
+                        remaining_distance_km=rem_km,
+                        corridor_fog_severity=fog_sev,
+                        station_base_transfer_min=float(trip_snap.get("station_base_transfer_min", 18.0)),
+                        station_transfer_std_min=float(trip_snap.get("station_transfer_std_min", 6.0)),
+                        mobility_multiplier=focus_mob,
+                        leg2_expected_delay_min=leg2_delay,
+                        fogpass_active=fogpass_active,
+                    )
                     matrix = risk_engine.compute_counterfactual_matrix(
                         scheduled_layover_min=layover_min,
                         reported_delay_min=delay_min,
@@ -766,11 +813,12 @@ class LocalHandler(BaseHTTPRequestHandler):
                         station_transfer_std_min=float(trip_snap.get("station_transfer_std_min", 6.0)),
                         minutes_to_leg2_cutoff=cutoff_min,
                         fogpass_active=fogpass_active,
+                        focus_mobility=focus_mob,
                     )
                     tdr = risk_engine.compute_tdr_advisory(
                         linked_pnr=linked_pnr,
                         leg1_delay_min=delay_min,
-                        p_miss=ref_p_miss,
+                        p_miss=float(swept_risk["p_miss"]),
                         ticket_fare_inr=ticket_fare,
                         leg2_delay_min=leg2_delay,
                     )
@@ -796,9 +844,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                     actor = str(body.get("actor", "passenger")).strip().lower()
                     if actor not in _VALID_ACTORS:
                         raise _ValidationError("actor", f"must be one of {list(_VALID_ACTORS)}")
-                    opt_id = str(body.get("selected_option_id", "ALT-TRAIN-12401")).strip()[:64]
-                    if not opt_id:
-                        raise _ValidationError("selected_option_id", "cannot be empty")
+                    raw_opt = body.get("selected_option_id")
+                    opt_id = (str(raw_opt).strip()[:64] if raw_opt is not None and str(raw_opt).strip() else "ACK-ONLY")
                     ack_note = _validate_ack_note(body.get("ack_note"))
 
                     with _LOCK:
@@ -929,7 +976,9 @@ class LocalHandler(BaseHTTPRequestHandler):
                     if not _ACTION_RE.match(act):
                         raise _ValidationError("action", "contains invalid characters or exceeds 64 chars")
                     timed_out = _validate_bool(body, "passenger_ack_timed_out", False)
-                    risk_state = str(body.get("risk_state") or trip_snap["risk_state"]).upper()
+                    risk_state = str(body.get("risk_state") or trip_snap["risk_state"]).strip().upper()
+                    if risk_state not in _VALID_RISK_STATES:
+                        raise _ValidationError("risk_state", f"must be one of {sorted(_VALID_RISK_STATES)}")
                     cedar_action = f'Action::"{act}"'
 
                     if act == "simulate_corrupt_policy":

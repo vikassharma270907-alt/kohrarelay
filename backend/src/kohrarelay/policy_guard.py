@@ -41,8 +41,10 @@ POLICY_EXPLANATIONS: dict[str, str] = {
     ),
 }
 
+_SAFE_TRIP_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
 _POLICY_STMT_RE = re.compile(
-    r'(?:@id\("([^"]+)"\)\s*)?\b(permit|forbid)\s*\(',
+    r'(?:@id\("([^"]+)"\)\s*(?:@[A-Za-z0-9_]+\([^)]*\)\s*)*)?\b(permit|forbid)\s*\(',
 )
 
 try:
@@ -88,14 +90,56 @@ def _strip_cedar_comments(policy_text: str) -> str:
     return "\n".join(out_lines)
 
 
+def _strip_cedar_comments_and_strings(policy_text: str) -> str:
+    """Remove `//` line comments and blank string contents so regexes ignore literals."""
+    out_chars: list[str] = []
+    for line in policy_text.splitlines():
+        in_string = False
+        escaped = False
+        i = 0
+        while i < len(line):
+            ch = line[i]
+            if escaped:
+                escaped = False
+                if in_string:
+                    out_chars.append(" ")
+                else:
+                    out_chars.append(ch)
+                i += 1
+                continue
+            if ch == "\\" and in_string:
+                escaped = True
+                out_chars.append(" ")
+                i += 1
+                continue
+            if ch == '"':
+                in_string = not in_string
+                out_chars.append('"')
+                i += 1
+                continue
+            if not in_string and ch == "/" and i + 1 < len(line) and line[i + 1] == "/":
+                break
+            out_chars.append(" " if in_string else ch)
+            i += 1
+        out_chars.append("\n")
+    return "".join(out_chars)
+
+
 def _build_policy_id_map(policy_text: str) -> dict[str, str]:
-    """Map cedarpy's internal policy0..policyN IDs to explicit @id(...) labels, ignoring comments."""
-    cleaned = _strip_cedar_comments(policy_text)
+    """Map cedarpy's internal policy0..policyN IDs to explicit @id(...) labels, ignoring comments/strings."""
+    # Extract @id("...") labels separately before blanking string literal contents.
+    comment_stripped = _strip_cedar_comments(policy_text)
+    cleaned = _strip_cedar_comments_and_strings(comment_stripped)
+    stmt_re = re.compile(r'\b(permit|forbid)\s*\(')
+    id_annot_re = re.compile(r'@id\("([^"]+)"\)')
     id_map: dict[str, str] = {}
-    for idx, match in enumerate(_POLICY_STMT_RE.finditer(cleaned)):
-        label = match.group(1)
-        if label:
-            id_map[f"policy{idx}"] = label
+    prev_end = 0
+    for idx, match in enumerate(stmt_re.finditer(cleaned)):
+        preamble = comment_stripped[prev_end : match.start()]
+        annots = id_annot_re.findall(preamble)
+        if annots:
+            id_map[f"policy{idx}"] = annots[-1]
+        prev_end = match.end()
     return id_map
 
 
@@ -122,22 +166,22 @@ def _load_policy_set(policy_path: Path = POLICY_PATH) -> tuple[Any, dict[str, st
         if hasattr(cedarpy, "PolicySet") and hasattr(cedarpy.PolicySet, "from_str"):
             return cedarpy.PolicySet.from_str(policy_text), id_map, None
         return policy_text, id_map, None
-    except Exception:
-        # Preserve raw string for older cedarpy bindings; is_authorized still fails closed on errors
-        return policy_text, id_map, None
+    except Exception as exc:
+        # Preserve raw string for older cedarpy bindings while recording parse diagnostic.
+        return policy_text, id_map, f"PolicySet.from_str failed: {exc}"
 
 
 POLICY_SET, POLICY_ID_MAP, POLICY_LOAD_ERROR = _load_policy_set()
 
 
 def build_trip_entities(trip: dict[str, Any]) -> list[dict[str, Any]]:
-    """Build the concrete Cedar Trip entity record required for attribute checks."""
+    """Build the concrete Cedar Trip entity record required for attribute checks (fail-closed)."""
     trip_id = str(trip.get("trip_id") or trip.get("tripId") or "unknown-trip")
     return [
         {
             "uid": {"__entity": {"type": "Trip", "id": trip_id}},
             "attrs": {
-                "trip_active": bool(trip.get("trip_active", True)),
+                "trip_active": bool(trip.get("trip_active", False)),
                 "family_auto_notify": bool(trip.get("family_auto_notify", False)),
                 "privacy_quiet_mode": bool(trip.get("privacy_quiet_mode", True)),
             },
@@ -178,8 +222,12 @@ def check_cedar_allowed(
     if policies is None:
         return _fail_closed(detail=POLICY_LOAD_ERROR or "policy set missing")
 
-    trip_id = str(trip.get("trip_id") or trip.get("tripId") or "unknown-trip")
+    trip_id = str(trip.get("trip_id") or trip.get("tripId") or "").strip()
+    if not trip_id or not _SAFE_TRIP_ID_RE.match(trip_id):
+        return _fail_closed(detail=f"invalid trip_id for Cedar resource: {trip_id!r}")
     req_context = dict(context or {})
+    if "risk_state" in req_context and isinstance(req_context["risk_state"], str):
+        req_context["risk_state"] = req_context["risk_state"].strip().upper()
     request = {
         "principal": principal,
         "action": action,

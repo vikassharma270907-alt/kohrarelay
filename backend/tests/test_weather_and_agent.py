@@ -16,7 +16,7 @@ from kohrarelay.rescue_agent import (
     filter_alternates,
     verify_plan_numbers,
 )
-from kohrarelay.weather_client import fetch_corridor_weather
+from kohrarelay.weather_client import clear_weather_cache, fetch_corridor_weather
 
 
 class _FakeResp:
@@ -29,8 +29,9 @@ class _FakeResp:
     def __exit__(self, *args):
         return False
 
-    def read(self):
-        return json.dumps(self._payload).encode("utf-8")
+    def read(self, n: int = -1):
+        data = json.dumps(self._payload).encode("utf-8")
+        return data if n < 0 else data[:n]
 
 
 def test_filter_alternates_ndls_ddn_and_umb_no_cross_destination():
@@ -191,6 +192,7 @@ def test_build_rescue_plan_rejects_hallucinated_bedrock_output():
 
 
 def test_weather_client_graceful_fallback_on_network_null_and_short_arrays():
+    clear_weather_cache()
     with patch("urllib.request.urlopen", side_effect=OSError("network down")):
         res = fetch_corridor_weather(28.6429, 77.2191, timeout=1.0)
     assert res["ok"] is False
@@ -228,6 +230,7 @@ def test_weather_client_graceful_fallback_on_network_null_and_short_arrays():
 
 
 def test_weather_client_exact_and_nearest_hour_ist_visibility():
+    clear_weather_cache()
     fake_payload = {
         "hourly": {
             "time": ["2026-12-20T00:00", "2026-12-20T05:00", "2026-12-20T06:00"],

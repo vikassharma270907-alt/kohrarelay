@@ -85,6 +85,8 @@ export const RiskGaugeAndBand: React.FC<Props> = ({
     latestPing.risk.p_miss < 0.48 &&
     latestPing.telemetry_age_min > 20;
 
+  const effectiveFogpass = latestPing?.fogpass_active ?? fogpassActive;
+
   const isWeatherFallback =
     latestPing?.data_source_badge === 'WEATHER_FALLBACK' ||
     latestPing?.fog?.weather_badge === 'WEATHER_FALLBACK';
@@ -243,13 +245,14 @@ export const RiskGaugeAndBand: React.FC<Props> = ({
             </div>
             <div className="text-2xl font-extrabold font-mono mt-1 text-slate-900">{pMissPct}%</div>
             <div className="text-xs text-slate-600 mt-0.5">
-              {latestPing.station_name} ({latestPing.t_minus || 'LIVE'})
+              {latestPing.station_name}{' '}
+              <span className="whitespace-nowrap">({latestPing.t_minus || 'LIVE'})</span>
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">
-              Margin (μ ± σ)
+              Margin <span className="normal-case">(μ ± σ)</span>
             </div>
             <div
               className={`text-2xl font-extrabold font-mono mt-1 ${
@@ -373,7 +376,7 @@ export const RiskGaugeAndBand: React.FC<Props> = ({
             <span>
               <strong>Calibrated Heuristic:</strong> IMD visibility bands drive KohraRelay&apos;s
               deterministic fog-delay &amp; staleness variance model (0.28 min/km baseline;{' '}
-              {fogpassActive ? 'FogPASS active' : 'FogPASS failed ×1.25 penalty'}). Not an official
+              {effectiveFogpass ? 'FogPASS active' : 'FogPASS failed ×1.25 penalty'}). Not an official
               Indian Railways operational formula.
             </span>
           </p>
@@ -508,13 +511,13 @@ export const RiskGaugeAndBand: React.FC<Props> = ({
                   : p.hysteresis.new_state === 'AMBER'
                     ? '#92400E'
                     : '#047857';
-              const valueOffset = manyPings && idx % 2 === 1 ? 18 : -11;
+              const valueOffset = isHeldRed ? -16 : manyPings && idx % 2 === 1 ? 18 : -11;
               const axisY = manyPings && idx % 2 === 1 ? 171 : 156;
               return (
                 <g key={`${p.timestamp}-${idx}`}>
                   <circle cx={x} cy={y} r="6.5" fill={fill} stroke="#FFFFFF" strokeWidth="2" />
                   {isHeldRed && (
-                    <g transform={`translate(${x + 8}, ${y - 9})`} aria-label="Freshness lock held">
+                    <g transform={`translate(${x + 10}, ${y - 6})`} aria-label="Freshness lock held">
                       <rect x="0" y="3" width="9" height="7" rx="1.5" fill="#7F1D1D" />
                       <path
                         d="M2,3 V1.8 A2.5,2.5 0 0,1 7,1.8 V3"

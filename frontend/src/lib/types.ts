@@ -193,6 +193,7 @@ export interface RescueTelemetry {
   output_tokens?: number | null;
   est_cost_usd?: number | null;
   polly_chars?: number | null;
+  polly_est_cost_usd?: number | null;
   model_id?: string | null;
   is_fallback?: boolean;
 }
@@ -233,8 +234,12 @@ export interface RescueRecord {
     | 'ESCALATED'
     | 'ACKED'
     | 'CLOSED'
+    | 'FAILSAFE'
     | 'CEDAR_DENIED'
     | 'ESCALATION_DENIED';
+  failsafe_reason?: string;
+  polly_chars?: number | null;
+  polly_est_cost_usd?: number | null;
   cedar_reason?: string;
   opened_at?: string;
   escalated_at?: string;
@@ -274,6 +279,7 @@ export interface TripRecord {
   mobility: string;
   mobility_multiplier: number;
   family_email?: string;
+  has_family_email?: boolean;
   privacy_quiet_mode: boolean;
   family_auto_notify: boolean;
   watch_until_ist?: string;

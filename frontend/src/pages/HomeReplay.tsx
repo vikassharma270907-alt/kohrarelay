@@ -71,7 +71,7 @@ export const HomeReplay: React.FC<Props> = ({
           </div>
 
           <div className="max-w-3xl space-y-2.5">
-            <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-[1.12]">
+            <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-[1.12] [text-wrap:balance]">
               Don&apos;t get stranded at a foggy junction at 2&nbsp;AM.
             </h1>
             <p className="text-sm text-slate-200 leading-relaxed">
@@ -157,27 +157,33 @@ export const HomeReplay: React.FC<Props> = ({
         >
           <h2 className="text-base font-bold text-slate-900">Plan a Two-Leg Winter Connection</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-            <label className="space-y-1">
+            <label htmlFor="custom-leg1" className="space-y-1">
               <span className="font-semibold text-slate-700">Leg 1 Train</span>
               <input
+                id="custom-leg1"
+                name="leg1"
                 required
                 value={leg1}
                 onChange={(e) => setLeg1(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900"
               />
             </label>
-            <label className="space-y-1">
+            <label htmlFor="custom-leg2" className="space-y-1">
               <span className="font-semibold text-slate-700">Leg 2 Connecting Train</span>
               <input
+                id="custom-leg2"
+                name="leg2"
                 required
                 value={leg2}
                 onChange={(e) => setLeg2(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900"
               />
             </label>
-            <label className="space-y-1">
+            <label htmlFor="custom-hub" className="space-y-1">
               <span className="font-semibold text-slate-700">Transfer Hub</span>
               <select
+                id="custom-hub"
+                name="hub_code"
                 value={hub}
                 onChange={(e) => setHub(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900"
@@ -188,9 +194,11 @@ export const HomeReplay: React.FC<Props> = ({
                 <option value="CNB">Kanpur Central (CNB · 17m base)</option>
               </select>
             </label>
-            <label className="space-y-1">
+            <label htmlFor="custom-dest" className="space-y-1">
               <span className="font-semibold text-slate-700">Destination</span>
               <select
+                id="custom-dest"
+                name="destination"
                 value={dest}
                 onChange={(e) => setDest(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900"
@@ -199,9 +207,11 @@ export const HomeReplay: React.FC<Props> = ({
                 <option value="UMB">Ambala Cantt (UMB)</option>
               </select>
             </label>
-            <label className="space-y-1">
+            <label htmlFor="custom-layover" className="space-y-1">
               <span className="font-semibold text-slate-700">Scheduled Layover (min)</span>
               <input
+                id="custom-layover"
+                name="layover_min"
                 type="number"
                 required
                 min={15}
@@ -211,9 +221,11 @@ export const HomeReplay: React.FC<Props> = ({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 font-mono"
               />
             </label>
-            <label className="space-y-1">
+            <label htmlFor="custom-mobility" className="space-y-1">
               <span className="font-semibold text-slate-700">Mobility Profile</span>
               <select
+                id="custom-mobility"
+                name="mobility"
                 value={mobility}
                 onChange={(e) => setMobility(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900"
@@ -226,12 +238,14 @@ export const HomeReplay: React.FC<Props> = ({
             </label>
           </div>
           <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
-            <label className="flex-1 min-w-[240px] space-y-1 text-xs">
+            <label htmlFor="custom-email" className="flex-1 min-w-[240px] space-y-1 text-xs">
               <span className="font-semibold text-slate-700">
                 Optional Family Relay Email (demo SNS email alerts use the stack-configured{' '}
                 <code className="font-mono">-c alertEmail</code> subscription)
               </span>
               <input
+                id="custom-email"
+                name="family_email"
                 type="email"
                 placeholder="family@example.com"
                 value={email}

@@ -30,6 +30,7 @@ export const CounterfactualAndTdrCard: React.FC<Props> = ({
 }) => {
   const [linkedPnr, setLinkedPnr] = useState(true);
   const [ticketFare, setTicketFare] = useState(1450);
+  const [fareInput, setFareInput] = useState('1450');
   const [leg2Delay, setLeg2Delay] = useState(0);
   const [loading, setLoading] = useState(false);
   const [copiedMemo, setCopiedMemo] = useState(false);
@@ -59,7 +60,7 @@ export const CounterfactualAndTdrCard: React.FC<Props> = ({
 
   useEffect(() => {
     let cancelled = false;
-    const run = async () => {
+    const timer = window.setTimeout(async () => {
       setLoading(true);
       try {
         const res = await sweepCounterfactual(trip.trip_id, {
@@ -69,7 +70,7 @@ export const CounterfactualAndTdrCard: React.FC<Props> = ({
           leg2_delay_min: leg2Delay,
           reported_delay_min: latestPing?.reported_delay_min,
           telemetry_age_min: latestPing?.telemetry_age_min,
-          visibility_m: latestPing?.fog.visibility_m,
+          corridor_fog_severity: latestPing?.fog?.severity,
         });
         if (!cancelled && res.matrix && res.tdr_advisory) {
           setMatrix(res.matrix);
@@ -95,10 +96,10 @@ export const CounterfactualAndTdrCard: React.FC<Props> = ({
         setMatrixSource('local');
         setLoading(false);
       }
-    };
-    void run();
+    }, 200);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [
     trip.trip_id,
@@ -194,7 +195,7 @@ export const CounterfactualAndTdrCard: React.FC<Props> = ({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-[11px] border-separate border-spacing-1">
+          <table className="w-full min-w-[420px] text-[11px] border-separate border-spacing-1">
             <thead>
               <tr>
                 <th className="text-left font-bold text-slate-700 px-1.5 py-1">Profile</th>
@@ -227,9 +228,11 @@ export const CounterfactualAndTdrCard: React.FC<Props> = ({
                           {(cell.p_miss * 100).toFixed(0)}% {cell.state}
                         </div>
                         <div className="text-[10px] opacity-85">
-                          {cell.expected_margin_min >= 0
-                            ? `+${cell.expected_margin_min.toFixed(0)}m`
-                            : `${cell.expected_margin_min.toFixed(0)}m`}
+                          {Math.round(cell.expected_margin_min) === 0
+                            ? '0m'
+                            : cell.expected_margin_min > 0
+                              ? `+${cell.expected_margin_min.toFixed(0)}m`
+                              : `${cell.expected_margin_min.toFixed(0)}m`}
                         </div>
                       </td>
                     );
@@ -240,7 +243,7 @@ export const CounterfactualAndTdrCard: React.FC<Props> = ({
           </table>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] font-mono text-slate-800">
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] font-mono text-slate-800">
           <span>
             Stale ({svf.stale_age_min}m): <strong>{(svf.stale_p_miss * 100).toFixed(1)}%</strong> ({svf.stale_state})
           </span>
@@ -291,24 +294,40 @@ export const CounterfactualAndTdrCard: React.FC<Props> = ({
             </button>
           </div>
 
-          <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700">
+          <label htmlFor="tdr-fare-inr" className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700">
             Fare ₹
             <input
+              id="tdr-fare-inr"
+              name="ticket_fare_inr"
               type="number"
               min={100}
               max={50000}
               step={50}
-              value={ticketFare}
-              onChange={(e) => setTicketFare(Math.max(100, Math.min(50000, Number(e.target.value) || 100)))}
+              value={fareInput}
+              onChange={(e) => {
+                setFareInput(e.target.value);
+                const parsed = Number(e.target.value);
+                if (Number.isFinite(parsed) && parsed >= 100 && parsed <= 50000) {
+                  setTicketFare(parsed);
+                }
+              }}
+              onBlur={() => {
+                const parsed = Number(fareInput);
+                const clamped = Math.max(100, Math.min(50000, Number.isFinite(parsed) && parsed > 0 ? parsed : 1450));
+                setTicketFare(clamped);
+                setFareInput(String(clamped));
+              }}
               className="w-20 rounded border border-slate-300 px-2 py-1 font-mono text-slate-900"
             />
           </label>
         </div>
 
         {!linkedPnr && (
-          <label className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-700 bg-slate-50 rounded-lg px-2.5 py-1.5 border border-slate-200">
+          <label htmlFor="tdr-leg2-delay" className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-700 bg-slate-50 rounded-lg px-2.5 py-1.5 border border-slate-200">
             <span>Leg-2 standalone delay: {leg2Delay}m</span>
             <input
+              id="tdr-leg2-delay"
+              name="leg2_delay_min"
               type="range"
               min={0}
               max={240}

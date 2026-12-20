@@ -28,11 +28,19 @@ function base64UrlEncode(input: string): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
+function sanitizeChannelId(tripId: string): string {
+  const cleaned = tripId.trim().replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+  return encodeURIComponent(cleaned.slice(0, 64) || 'unknown');
+}
+
 export function connectAppSyncEvents(cfg: AppSyncWsConfig): () => void {
   if (!cfg.httpDomain || !cfg.realtimeDomain || !cfg.apiKey || !cfg.tripId) {
     cfg.onStatus?.('disabled');
     return () => undefined;
   }
+  const safeChannelId = sanitizeChannelId(cfg.tripId);
+  const MAX_AUTH_ERRORS = 5;
+  let fatalAuthErrors = 0;
 
   let ws: WebSocket | null = null;
   let closedByUser = false;
@@ -143,7 +151,7 @@ export function connectAppSyncEvents(cfg: AppSyncWsConfig): () => void {
               JSON.stringify({
                 type: 'subscribe',
                 id: activeSubId,
-                channel: `/trips/${cfg.tripId}`,
+                channel: `/trips/${safeChannelId}`,
                 authorization: {
                   'x-api-key': cfg.apiKey,
                   host: cfg.httpDomain,
@@ -154,6 +162,7 @@ export function connectAppSyncEvents(cfg: AppSyncWsConfig): () => void {
         } else if (msg.type === 'subscribe_success') {
           if (!activeSubId || msg.id === activeSubId) {
             retryAttempt = 0;
+            fatalAuthErrors = 0;
             resetWatchdog();
             cfg.onStatus?.('connected');
           }
@@ -162,6 +171,14 @@ export function connectAppSyncEvents(cfg: AppSyncWsConfig): () => void {
           msg.type === 'subscribe_error' ||
           msg.type === 'error'
         ) {
+          fatalAuthErrors += 1;
+          if (fatalAuthErrors >= MAX_AUTH_ERRORS) {
+            closedByUser = true;
+            clearTimers();
+            cfg.onStatus?.('disabled');
+            socket.close();
+            return;
+          }
           cfg.onStatus?.('reconnecting');
           socket.close();
         } else if (msg.type === 'ka') {

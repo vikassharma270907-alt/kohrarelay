@@ -272,7 +272,7 @@ def test_sfn_notify_passenger_gates_on_cedar_deny(monkeypatch: pytest.MonkeyPatc
 
 def test_sfn_notify_passenger_allows_and_persists_ack_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_store = MagicMock()
-    fake_store.get_trip.return_value = {"trip_id": "t1", "trip_active": True}
+    fake_store.get_trip.return_value = {"trip_id": "t1", "trip_active": True, "risk_state": "RED"}
     fake_sns = MagicMock()
     fake_evt = MagicMock()
 
@@ -504,8 +504,27 @@ def test_api_acknowledge_guards_409_and_ack_note(monkeypatch: pytest.MonkeyPatch
     )
     assert timed_out["statusCode"] == 409
 
-    # Valid ack with ack_note -> 200, clear_task_token=True
+    # Early family ack while OPEN with family_auto_notify=False -> 409 FAMILY_ACK_BEFORE_ESCALATION
     fake_sfn.send_task_success.side_effect = None
+    fake_store.get_rescue.return_value = {"rescue_id": "r-1", "status": "OPEN", "task_token": "tok-open"}
+    early_fam = api_handler.handler(
+        _api_event("POST", "/trips/t-1/acknowledge", {"actor": "family", "ack_note": "Too early"}, trip_id="t-1"),
+        None,
+    )
+    assert early_fam["statusCode"] == 409
+    assert json.loads(early_fam["body"])["error"] == "FAMILY_ACK_BEFORE_ESCALATION"
+
+    # FAILSAFE rescue returns explicit 409 RESCUE_FAILSAFE
+    fake_store.get_rescue.return_value = {"rescue_id": "r-1", "status": "FAILSAFE"}
+    fs = api_handler.handler(
+        _api_event("POST", "/trips/t-1/acknowledge", {"actor": "passenger"}, trip_id="t-1"),
+        None,
+    )
+    assert fs["statusCode"] == 409
+    assert json.loads(fs["body"])["error"] == "RESCUE_FAILSAFE"
+
+    # Valid family ack when ESCALATED with ack_note -> 200, clear_task_token=True, conditional status guard
+    fake_store.get_rescue.return_value = {"rescue_id": "r-1", "status": "ESCALATED", "task_token": "tok-esc"}
     ok = api_handler.handler(
         _api_event(
             "POST",
@@ -521,6 +540,7 @@ def test_api_acknowledge_guards_409_and_ack_note(monkeypatch: pytest.MonkeyPatch
     assert body["status"] == "ACKED"
     upd_kwargs = fake_store.update_rescue.call_args.kwargs
     assert upd_kwargs["clear_task_token"] is True
+    assert upd_kwargs["allowed_statuses"] == ("OPEN", "ESCALATED")
     assert fake_store.update_rescue.call_args.args[2]["ack_note"] == "Meeting at Ajmeri Gate"
 
 
@@ -723,9 +743,133 @@ def test_sfn_close_rescue_handles_naive_and_acked_at(monkeypatch: pytest.MonkeyP
         lambda name, value, unit="Count", dimensions=None: emitted.append((name, value, unit)),
     )
     out = sfn_tasks_handler.close_rescue_incident({"tripId": "t1", "rescueId": "r1"}, None)
-    assert out == {"closed": True, "rescueId": "r1"}
+    assert out == {"closed": True, "rescueId": "r1", "status": "CLOSED"}
     assert ("TimeToAcknowledgeSec", 42.0, "Seconds") in emitted
     fake_store.release_rescue_lock.assert_called_once_with("t1")
+
+
+def test_security_and_parity_regressions(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kohrarelay import policy_guard, rescue_agent
+
+    # 1. Fail-closed missing trip_active + case-insensitive risk_state normalization
+    den_missing = policy_guard.check_cedar_allowed(
+        'Agent::"kohrarelay-planner"',
+        'Action::"notify_passenger"',
+        {"trip_id": "t-miss"},
+        {"risk_state": "RED"},
+    )
+    assert den_missing["allowed"] is False
+
+    den_lower_green = policy_guard.check_cedar_allowed(
+        'Agent::"kohrarelay-planner"',
+        'Action::"share_pnr_details"',
+        {"trip_id": "t-priv", "trip_active": True, "privacy_quiet_mode": True},
+        {"risk_state": "green"},
+    )
+    assert den_lower_green["allowed"] is False
+    assert "forbid-pnr-share-in-green-quiet-mode" in den_lower_green["policy_ids"]
+
+    # 2. Policy ID mapper ignores "permit(fake)" inside string literals
+    sample_pol = '@id("p0")\npermit(principal, action, resource) when { context.note == "permit(fake)" };\n@id("p1")\nforbid(principal, action, resource);'
+    assert policy_guard._build_policy_id_map(sample_pol) == {"policy0": "p0", "policy1": "p1"}
+
+    # 3. _enrich_rescue & _sanitize_trip_for_public strip internal tokens/ARNs/email
+    monkeypatch.setattr(api_handler, "mint_presigned_audio_url", lambda k: f"https://s3/{k}" if k else None)
+    enriched = api_handler._enrich_rescue(
+        {
+            "rescue_id": "rsc-1",
+            "status": "OPEN",
+            "task_token": "SECRET_TOKEN",
+            "sfn_execution_arn": "arn:aws:states:ap-south-1:123456789012:execution:x",
+            "audio_s3_key_en": "audio/t/r_en.mp3",
+            "audio_s3_key_hi": None,
+            "ttl": 999999,
+        }
+    )
+    for leaked in ("task_token", "sfn_execution_arn", "audio_s3_key_en", "audio_s3_key_hi", "ttl"):
+        assert leaked not in enriched
+    san = api_handler._sanitize_trip_for_public({"trip_id": "t1", "family_email": "mom@example.com", "PK": "TRIP#t1"})
+    assert "family_email" not in san and "PK" not in san and san["has_family_email"] is True
+
+    # 4. close_rescue_incident preserves CEDAR_DENIED / FAILSAFE terminal statuses
+    fake_store = MagicMock()
+    fake_store.get_rescue.return_value = {"status": "CEDAR_DENIED"}
+    monkeypatch.setattr(sfn_tasks_handler, "DynamoStore", lambda: fake_store)
+    monkeypatch.setattr(sfn_tasks_handler, "publish_trip_event", lambda *a, **k: {"published": False})
+    res_den = sfn_tasks_handler.close_rescue_incident({"tripId": "t1", "rescueId": "r1"}, None)
+    assert res_den["status"] == "CEDAR_DENIED"
+    assert "status" not in fake_store.update_rescue.call_args.args[2]
+
+    # 5. verify_plan_numbers rejects bad fare string without raising, suffix currency, URLs & allows observed_hour_ist
+    opts = rescue_agent.filter_alternates("NDLS", "DDN", "elderly", limit=2)
+    risk = {"p_miss": 0.9374, "expected_margin_min": -37.1, "margin_std_min": 24.1, "state": "RED"}
+    fog = {"observed_hour_ist": "2026-12-20T22:50"}
+    bad_plan = {
+        "recommended_action": "See https://evil.example and pay 9999 rupees as of 22:50",
+        "english_brief": "Take backup",
+        "hindi_brief": "वैकल्पिक सेवा",
+        "family_pickup_note": "Wait",
+        "ranked_options": [{"id": opts[0]["id"], "fare_inr_est": "TBD", "depart_hhmm": opts[0]["depart_hhmm"]}],
+    }
+    check = rescue_agent.verify_plan_numbers(bad_plan, opts, risk, fog)
+    assert check["numbers_verified"] is False
+    assert any(t.startswith("url:") for t in check["unverified_tokens"])
+    assert any(t == "fare:₹9999" for t in check["unverified_tokens"])
+    assert not any("22:50" in t for t in check["unverified_tokens"])
+
+    # 6. events_publisher flags AppSync partial `failed` array as unpublished
+    class _FailResp:
+        status = 200
+        def read(self) -> bytes:
+            return b'{"successful": [], "failed": [{"index": 0, "errorCode": "Bad"}]}'
+        def __enter__(self) -> "_FailResp":
+            return self
+        def __exit__(self, *args: Any) -> bool:
+            return False
+
+    monkeypatch.setattr(events_publisher, "APPSYNC_HTTP_DOMAIN", "ex.appsync-api.ap-south-1.amazonaws.com")
+    monkeypatch.setattr(events_publisher, "APPSYNC_API_KEY", "test-key")
+    monkeypatch.setattr(events_publisher, "APPSYNC_AUTH_MODE", "")
+    monkeypatch.setattr(events_publisher.urllib.request, "urlopen", lambda req, timeout=0: _FailResp())
+    pub = events_publisher.publish_trip_event("t1", {"ok": True})
+    assert pub["published"] is False and pub["reason"] == "appsync_partial_failure"
+
+    # 7. _enrich_plan canonicalizes ranked_options metadata so LLM cannot inject phishing text
+    tampered = {
+        "recommended_action": "Hold",
+        "english_brief": "e",
+        "hindi_brief": "h",
+        "family_pickup_note": "f",
+        "ranked_options": [{"id": opts[0]["id"], "service_name": "PHISHING BUS", "boarding_point": "FAKE"}],
+    }
+    enriched_plan = rescue_agent._enrich_plan(tampered, {"hub_code": "NDLS", "destination": "DDN", "mobility": "elderly"}, risk, fog, opts)
+    assert enriched_plan["ranked_options"][0]["service_name"] == opts[0]["service_name"]
+    assert enriched_plan["ranked_options"][0]["boarding_point"] == opts[0]["boarding_point"]
+
+    # 8. api_handler /sweep recomputes TDR p_miss for swept high delay & uses corridor_fog_severity directly
+    sw_store = MagicMock()
+    sw_trip = {
+        "trip_id": "t-sw",
+        "corridor_id": "BPL-NDLS-DDN",
+        "hub_code": "NDLS",
+        "destination": "DDN",
+        "layover_min": 85,
+        "station_base_transfer_min": 18,
+        "station_transfer_std_min": 6,
+        "mobility_multiplier": 1.35,
+        "risk_state": "GREEN",
+        "trip_active": True,
+    }
+    sw_store.get_trip.return_value = sw_trip
+    sw_store.get_trip_bundle.return_value = {"trip": sw_trip, "pings": [{"fog": {"severity": 0.2232}, "risk": {"p_miss": 0.0016}, "reported_delay_min": 12.0, "telemetry_age_min": 5.0, "remaining_distance_km": 310.0, "minutes_to_leg2_cutoff": 250.0, "fogpass_active": True}]}
+    monkeypatch.setattr(api_handler, "DynamoStore", lambda: sw_store)
+    sw_resp = api_handler.handler(
+        _api_event("POST", "/trips/t-sw/sweep", {"corridor_fog_severity": 0.2232, "reported_delay_min": 120.0, "linked_pnr": True}, trip_id="t-sw"),
+        None,
+    )
+    sw_data = json.loads(sw_resp["body"])
+    assert sw_data["base_inputs"]["corridor_fog_severity"] == 0.2232
+    assert sw_data["tdr_advisory"]["eligible_status"] == "LIKELY_ELIGIBLE_LINKED_PNR"
 
 
 def test_api_stage_prefix_and_sfn_reported_delay_and_cedar_denied_409(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -10,14 +10,19 @@ Audit fixes:
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 IST = timezone(timedelta(hours=5, minutes=30))
+_MAX_RESPONSE_BYTES = 262_144
+_CACHE_TTL_SEC = 600.0
+_WEATHER_CACHE: dict[tuple[float, float, str], tuple[float, dict]] = {}
 OPEN_METEO_URL = (
     "https://api.open-meteo.com/v1/forecast"
     "?latitude={lat}&longitude={lon}"
@@ -43,6 +48,12 @@ def _extract_numeric(series: Any, idx: int, cast_fn: Callable[[Any], Any], name:
     return cast_fn(num)
 
 
+def _to_naive_ist(dt: datetime) -> datetime:
+    if dt.tzinfo is not None:
+        return dt.astimezone(IST).replace(tzinfo=None)
+    return dt
+
+
 def _find_nearest_hour_index(times: list[str], target_hour_iso: str) -> tuple[int, bool]:
     """Return (index, exact_match) picking the closest parseable ISO timestamp on miss."""
     try:
@@ -50,12 +61,12 @@ def _find_nearest_hour_index(times: list[str], target_hour_iso: str) -> tuple[in
     except ValueError:
         pass
 
-    target_dt = datetime.fromisoformat(target_hour_iso)
+    target_dt = _to_naive_ist(datetime.fromisoformat(target_hour_iso))
     best_idx: int | None = None
     best_diff: float | None = None
     for idx, ts in enumerate(times):
         try:
-            cand_dt = datetime.fromisoformat(str(ts))
+            cand_dt = _to_naive_ist(datetime.fromisoformat(str(ts)))
         except ValueError:
             continue
         diff = abs((cand_dt - target_dt).total_seconds())
@@ -68,13 +79,25 @@ def _find_nearest_hour_index(times: list[str], target_hour_iso: str) -> tuple[in
     return best_idx, False
 
 
+def clear_weather_cache() -> None:
+    """Clear in-memory Open-Meteo TTL cache (useful in tests)."""
+    _WEATHER_CACHE.clear()
+
+
 def fetch_corridor_weather(
     lat: float,
     lon: float,
     timeout: float = 4.0,
     target_hour_iso: str | None = None,
 ) -> dict:
-    """Fetch hourly IST fog observations from Open-Meteo with graceful fallback."""
+    """Fetch hourly IST fog observations from Open-Meteo with TTL cache and graceful fallback."""
+    lookup_hour = target_hour_iso or _current_ist_hour_iso()
+    cache_key = (round(float(lat), 3), round(float(lon), 3), lookup_hour)
+    now_mono = time.monotonic()
+    cached = _WEATHER_CACHE.get(cache_key)
+    if cached is not None and (now_mono - cached[0]) < _CACHE_TTL_SEC:
+        return dict(cached[1])
+
     url = OPEN_METEO_URL.format(lat=lat, lon=lon)
     try:
         req = urllib.request.Request(
@@ -83,14 +106,17 @@ def fetch_corridor_weather(
             method="GET",
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+            payload = json.loads(resp.read(_MAX_RESPONSE_BYTES).decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("Open-Meteo payload must be a JSON object")
 
-        hourly = payload.get("hourly") or {}
+        hourly = payload.get("hourly")
+        if not isinstance(hourly, dict):
+            raise ValueError("missing hourly object in Open-Meteo response")
         times = hourly.get("time") or []
         if not isinstance(times, list) or not times:
             raise ValueError("missing hourly.time in Open-Meteo response")
 
-        lookup_hour = target_hour_iso or _current_ist_hour_iso()
         idx, exact_match = _find_nearest_hour_index(times, lookup_hour)
 
         visibility_m = _extract_numeric(hourly.get("visibility"), idx, float, "visibility")
@@ -99,7 +125,7 @@ def fetch_corridor_weather(
         wind_kmh = _extract_numeric(hourly.get("wind_speed_10m"), idx, float, "wind_speed_10m")
         weather_code = _extract_numeric(hourly.get("weather_code"), idx, int, "weather_code")
 
-        return {
+        out = {
             "ok": True,
             "source_badge": "LIVE_WEATHER",
             "provider": "open-meteo",
@@ -111,14 +137,21 @@ def fetch_corridor_weather(
             "wind_kmh": wind_kmh,
             "weather_code": weather_code,
         }
+        if len(_WEATHER_CACHE) > 64:
+            _WEATHER_CACHE.clear()
+        _WEATHER_CACHE[cache_key] = (now_mono, dict(out))
+        return out
     except (
         urllib.error.URLError,
+        http.client.HTTPException,
         TimeoutError,
         ValueError,
         KeyError,
         OSError,
         TypeError,
         IndexError,
+        AttributeError,
+        UnicodeDecodeError,
     ) as exc:
         return {
             "ok": False,

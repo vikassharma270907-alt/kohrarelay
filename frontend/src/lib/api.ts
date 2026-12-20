@@ -132,6 +132,7 @@ export async function sweepCounterfactual(
     reported_delay_min?: number;
     telemetry_age_min?: number;
     visibility_m?: number;
+    corridor_fog_severity?: number;
   } = {},
 ): Promise<SweepResponse> {
   return requestJson(`/trips/${encodeURIComponent(tripId)}/sweep`, {

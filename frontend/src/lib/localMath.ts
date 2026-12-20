@@ -80,8 +80,8 @@ export function computeLocalCounterfactualMatrix(
   const dist = latestPing?.remaining_distance_km ?? 60;
   const sev = latestPing?.fog?.severity ?? 0.52;
   const baseCutoff = latestPing?.minutes_to_leg2_cutoff ?? 75;
-  const baseTransfer = trip.station_base_transfer_min || 18;
-  const transferStd = trip.station_transfer_std_min || 6;
+  const baseTransfer = trip.station_base_transfer_min ?? 18;
+  const transferStd = trip.station_transfer_std_min ?? 6;
 
   const cells: CounterfactualCell[][] = mobilities.map((mob) => {
     const mult = MOBILITY_MULTIPLIERS[mob] ?? 1.0;
@@ -109,7 +109,8 @@ export function computeLocalCounterfactualMatrix(
     });
   });
 
-  const mult = trip.mobility_multiplier || MOBILITY_MULTIPLIERS[trip.mobility] || 1.5;
+  const rawMult = trip.mobility_multiplier ?? MOBILITY_MULTIPLIERS[trip.mobility] ?? 1.5;
+  const mult = Math.max(0.8, Math.min(2.5, Number.isFinite(rawMult) ? rawMult : 1.5));
   const staleAgeMin = age > 20 ? age : 38;
   const freshAgeMin = 15;
   const stale = computeRiskLocal({
@@ -285,12 +286,35 @@ export function buildWhatsAppShareText(
   return lines.join('\n');
 }
 
+const OFFLINE_RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
+
 export function saveOfflineReceipt(tripId: string, rescue: RescueRecord): boolean {
   try {
     const key = `kohrarelay_offline_rescue_${tripId}`;
+    // Persist display fields only — never task tokens, ARNs, or presigned URLs.
+    const safeRescue: RescueRecord = {
+      rescue_id: rescue.rescue_id,
+      status: rescue.status,
+      cedar_reason: rescue.cedar_reason,
+      failsafe_reason: rescue.failsafe_reason,
+      opened_at: rescue.opened_at,
+      escalated_at: rescue.escalated_at,
+      closed_at: rescue.closed_at,
+      acked_by: rescue.acked_by,
+      ack_note: rescue.ack_note,
+      selected_option_id: rescue.selected_option_id,
+      ack_timeout_sec: rescue.ack_timeout_sec,
+      plan_json: rescue.plan_json,
+      plan_source: rescue.plan_source,
+      voice_status: rescue.voice_status,
+      polly_chars: rescue.polly_chars,
+      polly_est_cost_usd: rescue.polly_est_cost_usd,
+      audio_url_en: null,
+      audio_url_hi: null,
+    };
     const payload = {
       savedAt: new Date().toISOString(),
-      rescue,
+      rescue: safeRescue,
     };
     window.localStorage.setItem(key, JSON.stringify(payload));
     return true;
@@ -301,9 +325,19 @@ export function saveOfflineReceipt(tripId: string, rescue: RescueRecord): boolea
 
 export function loadOfflineReceipt(tripId: string): { savedAt: string; rescue: RescueRecord } | null {
   try {
-    const raw = window.localStorage.getItem(`kohrarelay_offline_rescue_${tripId}`);
+    const key = `kohrarelay_offline_rescue_${tripId}`;
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
-    return JSON.parse(raw) as { savedAt: string; rescue: RescueRecord };
+    const parsed = JSON.parse(raw) as { savedAt?: string; rescue?: RescueRecord };
+    if (!parsed || typeof parsed.savedAt !== 'string' || !parsed.rescue?.rescue_id) {
+      return null;
+    }
+    const ageMs = Date.now() - new Date(parsed.savedAt).getTime();
+    if (!Number.isFinite(ageMs) || ageMs > OFFLINE_RECEIPT_TTL_MS) {
+      window.localStorage.removeItem(key);
+      return null;
+    }
+    return { savedAt: parsed.savedAt, rescue: parsed.rescue };
   } catch {
     return null;
   }

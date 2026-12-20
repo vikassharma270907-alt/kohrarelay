@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime, timezone
 from typing import Any
@@ -12,6 +13,8 @@ from kohrarelay.policy_guard import check_cedar_allowed
 from kohrarelay.rescue_agent import build_rescue_plan
 from kohrarelay.store import DynamoStore
 from kohrarelay.voice_brief import synthesize_and_upload_voice_briefs
+
+logger = logging.getLogger(__name__)
 
 AWS_REGION = os.getenv("AWS_REGION", "ap-south-1")
 ALERTS_TOPIC_ARN = os.getenv("ALERTS_TOPIC_ARN", "")
@@ -84,15 +87,18 @@ def _send_task_failure(task_token: str, error: str, cause: str) -> None:
             cause=cause[:32768],
         )
     except Exception:
-        pass
+        logger.exception("Failed to call send_task_failure error=%s", error)
 
 
 def generate_rescue_plan_and_voice(event: dict[str, Any], context: Any) -> dict[str, Any]:  # noqa: ARG001
     store = DynamoStore()
     trip_id = str(event["tripId"])
     rescue_id = str(event["rescueId"])
-    # Read fresh trip state from DynamoDB so policy checks see latest attributes.
-    trip = store.get_trip(trip_id) or dict(event.get("trip") or {"trip_id": trip_id, "trip_active": True})
+    # Read fresh trip state from DynamoDB so policy checks see latest attributes; fail closed if missing.
+    trip = store.get_trip(trip_id) or {"trip_id": trip_id, "trip_active": False}
+    event_trip = event.get("trip") or {}
+    if "linked_pnr" in event_trip and "linked_pnr" not in trip:
+        trip["linked_pnr"] = bool(event_trip["linked_pnr"])
     risk = dict(event["risk"])
     fog = dict(event["fog"])
 
@@ -115,6 +121,15 @@ def generate_rescue_plan_and_voice(event: dict[str, Any], context: Any) -> dict[
         risk_state=str(risk.get("state", "RED")),
         audit_writer=_write_audit,
     )
+    polly_chars = int(voice.get("polly_chars") or 0)
+    polly_est_cost_usd = float(voice.get("polly_est_cost_usd") or 0.0)
+    if isinstance(plan.get("telemetry"), dict):
+        plan["telemetry"]["polly_chars"] = polly_chars
+        plan["telemetry"]["polly_est_cost_usd"] = polly_est_cost_usd
+    else:
+        plan["polly_chars"] = polly_chars
+        plan["polly_est_cost_usd"] = polly_est_cost_usd
+
     if isinstance(plan.get("trace"), list):
         voice_status = str(voice.get("voice_status", "unknown"))
         plan["trace"].append(
@@ -135,6 +150,8 @@ def generate_rescue_plan_and_voice(event: dict[str, Any], context: Any) -> dict[
             "audio_s3_key_en": voice.get("audio_s3_key_en"),
             "audio_s3_key_hi": voice.get("audio_s3_key_hi"),
             "voice_status": voice.get("voice_status"),
+            "polly_chars": polly_chars,
+            "polly_est_cost_usd": polly_est_cost_usd,
             "ack_timeout_sec": ACK_TIMEOUT_SEC,
         },
     )
@@ -149,13 +166,14 @@ def notify_passenger_wait_for_ack(event: dict[str, Any], context: Any) -> dict[s
     task_token = str(event["taskToken"])
     plan_result = event.get("planResult") or {}
     plan = plan_result.get("plan") or {}
-    trip = store.get_trip(trip_id) or {"trip_id": trip_id, "trip_active": True}
+    trip = store.get_trip(trip_id) or {"trip_id": trip_id, "trip_active": False, "risk_state": "GREEN"}
+    live_risk_state = str(trip.get("risk_state") or "GREEN").strip().upper()
 
     decision = check_cedar_allowed(
         'Agent::"kohrarelay-planner"',
         'Action::"notify_passenger"',
         trip,
-        {"risk_state": "RED", "passenger_ack_timed_out": False},
+        {"risk_state": live_risk_state, "passenger_ack_timed_out": False},
     )
     store.put_audit(
         trip_id,
@@ -165,7 +183,7 @@ def notify_passenger_wait_for_ack(event: dict[str, Any], context: Any) -> dict[s
             "decision": decision["decision"],
             "policy_ids": decision["policy_ids"],
             "reason": decision.get("reason", ""),
-            "context_snapshot": {"risk_state": "RED", "stage": "passenger_notify"},
+            "context_snapshot": {"risk_state": live_risk_state, "stage": "passenger_notify"},
         },
     )
     _emit_metric("CedarDecision", 1.0, dimensions=[{"Name": "Decision", "Value": decision["decision"]}])
@@ -234,13 +252,14 @@ def escalate_to_family_wait_for_ack(event: dict[str, Any], context: Any) -> dict
     task_token = str(event["taskToken"])
     plan_result = event.get("planResult") or {}
     plan = plan_result.get("plan") or {}
-    trip = store.get_trip(trip_id) or {"trip_id": trip_id, "trip_active": True}
+    trip = store.get_trip(trip_id) or {"trip_id": trip_id, "trip_active": False, "risk_state": "GREEN"}
+    live_risk_state = str(trip.get("risk_state") or "GREEN").strip().upper()
 
     decision = check_cedar_allowed(
         'Agent::"kohrarelay-planner"',
         'Action::"escalate_family_relay"',
         trip,
-        {"risk_state": "RED", "passenger_ack_timed_out": True},
+        {"risk_state": live_risk_state, "passenger_ack_timed_out": True},
     )
     store.put_audit(
         trip_id,
@@ -250,7 +269,7 @@ def escalate_to_family_wait_for_ack(event: dict[str, Any], context: Any) -> dict
             "decision": decision["decision"],
             "policy_ids": decision["policy_ids"],
             "reason": decision.get("reason", ""),
-            "context_snapshot": {"risk_state": "RED", "passenger_ack_timed_out": True},
+            "context_snapshot": {"risk_state": live_risk_state, "passenger_ack_timed_out": True},
         },
     )
     _emit_metric("CedarDecision", 1.0, dimensions=[{"Name": "Decision", "Value": decision["decision"]}])
@@ -389,20 +408,23 @@ def failsafe_broadcast_all(event: dict[str, Any], context: Any) -> dict[str, Any
 
 
 def close_rescue_incident(event: dict[str, Any], context: Any) -> dict[str, Any]:  # noqa: ARG001
-    """Marks RESCUE#<id> CLOSED, clears task_token & active_rescue_id lock, emits TimeToAcknowledgeSec."""
+    """Marks RESCUE#<id> CLOSED (preserving terminal DENY/FAILSAFE states), clears token & lock."""
     store = DynamoStore()
     trip_id = str(event["tripId"])
     rescue_id = str(event["rescueId"])
     rescue = store.get_rescue(trip_id, rescue_id) or {}
+    existing_status = str(rescue.get("status") or "").upper()
+    terminal_preserved = existing_status in ("CEDAR_DENIED", "ESCALATION_DENIED", "FAILSAFE")
+    final_status = existing_status if terminal_preserved else "CLOSED"
 
     closed_at = datetime.now(timezone.utc)
+    upd: dict[str, Any] = {"closed_at": closed_at.isoformat()}
+    if not terminal_preserved:
+        upd["status"] = "CLOSED"
     store.update_rescue(
         trip_id,
         rescue_id,
-        {
-            "status": "CLOSED",
-            "closed_at": closed_at.isoformat(),
-        },
+        upd,
         clear_task_token=True,
     )
     store.release_rescue_lock(trip_id)
@@ -431,8 +453,8 @@ def close_rescue_incident(event: dict[str, Any], context: Any) -> dict[str, Any]
             "event_type": "RESCUE_CLOSED",
             "tripId": trip_id,
             "rescueId": rescue_id,
-            "status": "CLOSED",
+            "status": final_status,
             "closed_at": closed_at.isoformat(),
         },
     )
-    return {"closed": True, "rescueId": rescue_id}
+    return {"closed": True, "rescueId": rescue_id, "status": final_status}

@@ -10,8 +10,8 @@ import {
   stepTrip,
 } from './lib/api';
 import { connectAppSyncEvents } from './lib/appsyncWs';
-import { computeValidUntilIst } from './lib/localMath';
-import type { CorridorId, ProbeAction, RiskState, TripBundle } from './lib/types';
+import { computeValidUntilIst, loadOfflineReceipt } from './lib/localMath';
+import type { CorridorId, ProbeAction, RescueRecord, RiskState, TripBundle } from './lib/types';
 import { HomeReplay } from './pages/HomeReplay';
 import { TripCommand } from './pages/TripCommand';
 import { ArchitectureView } from './components/ArchitectureView';
@@ -51,8 +51,10 @@ export default function App() {
   const [isFamilyRole, setIsFamilyRole] = useState<boolean>(initialUrl.isFamilyRole);
   const [selectedCorridor, setSelectedCorridor] = useState<CorridorId>('BPL-NDLS-DDN');
   const [bundle, setBundle] = useState<TripBundle | null>(null);
+  const [offlineReceipt, setOfflineReceipt] = useState<{ savedAt: string; rescue: RescueRecord } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [rehydrating, setRehydrating] = useState<boolean>(Boolean(initialUrl.tripId));
   const [wsStatus, setWsStatus] = useState<'connecting' | 'connected' | 'reconnecting' | 'disabled'>(
     'disabled',
   );
@@ -74,23 +76,37 @@ export default function App() {
     let cancelled = false;
     activeTripIdRef.current = initialUrl.tripId;
     setBusy(true);
+    setRehydrating(true);
     void getTripBundle(initialUrl.tripId)
       .then((data) => {
         if (!cancelled && activeTripIdRef.current === initialUrl.tripId) {
+          setOfflineReceipt(null);
           setBundle(data);
           setTab('command');
         }
       })
       .catch((e) => {
         if (!cancelled && activeTripIdRef.current === initialUrl.tripId) {
+          const msg = e instanceof Error ? e.message : String(e);
+          const cached = loadOfflineReceipt(initialUrl.tripId);
+          if (cached) {
+            setOfflineReceipt(cached);
+            setError(`Offline mode — showing saved rescue snapshot (${cached.savedAt}). Live status unavailable: ${msg}`);
+            return;
+          }
           activeTripIdRef.current = null;
-          setError(`Could not reload trip ${initialUrl.tripId}: ${(e as Error).message}`);
-          setTab('home');
-          writeTripUrl('');
+          setError(`Could not reload trip ${initialUrl.tripId}: ${msg}`);
+          if (!initialUrl.isFamilyRole) {
+            setTab('home');
+            writeTripUrl('');
+          }
         }
       })
       .finally(() => {
-        if (!cancelled) setBusy(false);
+        if (!cancelled) {
+          setBusy(false);
+          setRehydrating(false);
+        }
       });
     return () => {
       cancelled = true;
@@ -176,19 +192,25 @@ export default function App() {
     }
   };
 
-  const handleStep = async (payload: Parameters<typeof stepTrip>[1]) => {
-    if (!bundle) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await stepTrip(bundle.trip.trip_id, payload);
-      await refreshBundle(bundle.trip.trip_id);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleStep = useCallback(
+    async (payload: Parameters<typeof stepTrip>[1]): Promise<boolean> => {
+      const tripId = activeTripIdRef.current;
+      if (!tripId) return false;
+      setBusy(true);
+      setError(null);
+      try {
+        await stepTrip(tripId, payload);
+        await refreshBundle(tripId);
+        return true;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [refreshBundle],
+  );
 
   const handleAcknowledge = async (
     actor: 'passenger' | 'family',
@@ -207,7 +229,11 @@ export default function App() {
       });
       await refreshBundle(bundle.trip.trip_id);
     } catch (e) {
-      setError((e as Error).message);
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      if (msg.includes('409') || msg.includes('RESCUE_')) {
+        void refreshBundle(bundle.trip.trip_id).catch(() => undefined);
+      }
     } finally {
       setBusy(false);
     }
@@ -234,6 +260,64 @@ export default function App() {
       setBusy(false);
     }
   };
+
+  // Dedicated Family Relay loading / offline / error shell (never flash dev nav)
+  if (isFamilyRole && !bundle && (rehydrating || offlineReceipt || error)) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[#F4F6FA]">
+        <header className="sticky top-0 z-30 bg-[#0B1220] text-white border-b border-slate-800">
+          <div className="max-w-3xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-lg bg-amber-400 text-slate-950 flex items-center justify-center">
+                <TrainFront className="w-4 h-4" />
+              </span>
+              <div className="leading-tight">
+                <span className="block text-sm font-extrabold">KohraRelay · Family View</span>
+                <span className="block text-[10px] font-mono text-slate-300">
+                  {initialUrl.tripId || 'Shared trip link'}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsFamilyRole(false);
+                setOfflineReceipt(null);
+                setTab('home');
+                writeTripUrl('');
+              }}
+              className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Replay Home
+            </button>
+          </div>
+        </header>
+        <main className="flex-1 max-w-3xl w-full mx-auto px-4 py-6 space-y-4">
+          {rehydrating && (
+            <div className="bg-white rounded-xl border border-slate-200 p-5 text-sm text-slate-700 font-medium">
+              Loading live family relay status for <code className="font-mono">{initialUrl.tripId}</code>…
+            </div>
+          )}
+          {!rehydrating && error && (
+            <div
+              role="alert"
+              className="text-xs bg-amber-50 border border-amber-300 text-amber-950 rounded-lg px-3 py-2.5"
+            >
+              {error}
+            </div>
+          )}
+          {offlineReceipt && (
+            <RescuePlanCard
+              tripId={initialUrl.tripId}
+              rescue={offlineReceipt.rescue}
+              onAcknowledge={() => undefined}
+              readOnly
+            />
+          )}
+        </main>
+      </div>
+    );
+  }
 
   // Distraction-free shareable Family Relay view (?role=family&trip=<id>)
   if (isFamilyRole && bundle) {
@@ -403,6 +487,17 @@ export default function App() {
             >
               {error}
             </div>
+          </div>
+        )}
+
+        {offlineReceipt && !bundle && tab !== 'home' && (
+          <div className="max-w-4xl mx-auto px-4 pt-4 space-y-3">
+            <RescuePlanCard
+              tripId={initialUrl.tripId}
+              rescue={offlineReceipt.rescue}
+              onAcknowledge={() => undefined}
+              readOnly
+            />
           </div>
         )}
 

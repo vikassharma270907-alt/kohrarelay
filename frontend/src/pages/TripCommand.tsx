@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
   Sliders,
@@ -37,7 +37,7 @@ interface Props {
     visibility_m?: number;
     use_live_weather?: boolean;
     fogpass_active?: boolean;
-  }) => Promise<void> | void;
+  }) => Promise<boolean> | Promise<void> | void;
   onAcknowledge: (actor: 'passenger' | 'family', optionId: string, ackNote?: string) => void;
   onProbe: (
     action: ProbeAction,
@@ -73,18 +73,26 @@ export const TripCommand: React.FC<Props> = ({
   const [useLiveWeather, setUseLiveWeather] = useState(false);
   const [fogpassActive, setFogpassActive] = useState(latestPing?.fogpass_active ?? true);
   const [autoPlaying, setAutoPlaying] = useState(false);
+  const autoPlayCancelRef = useRef(false);
+  const freshPingLabel = corridorId === 'CNB-NDLS-UMB' ? '14m' : '15m';
 
   // Bounded Fog-Watch Sleep Contract state (drives Cedar policies live)
   const [quietMode, setQuietMode] = useState<boolean>(trip.privacy_quiet_mode);
   const [autoEscalate, setAutoEscalate] = useState<boolean>(trip.family_auto_notify);
   const [watchUntil, setWatchUntil] = useState<string>(trip.watch_until_ist || '04:00 IST');
-  const [contractSync, setContractSync] = useState<'idle' | 'saving' | 'api' | 'local'>('idle');
+  const [contractSync, setContractSync] = useState<'idle' | 'saving' | 'api' | 'error'>('idle');
 
   const applyContract = async (next: {
     privacy_quiet_mode: boolean;
     family_auto_notify: boolean;
     watch_until_ist: string;
   }) => {
+    if (contractSync === 'saving') return;
+    const prev = {
+      privacy_quiet_mode: quietMode,
+      family_auto_notify: autoEscalate,
+      watch_until_ist: watchUntil,
+    };
     setQuietMode(next.privacy_quiet_mode);
     setAutoEscalate(next.family_auto_notify);
     setWatchUntil(next.watch_until_ist);
@@ -96,8 +104,11 @@ export const TripCommand: React.FC<Props> = ({
       });
       setContractSync('api');
     } catch {
-      // Graceful local fallback when backend contract endpoint is unavailable
-      setContractSync('local');
+      // Revert optimistic toggle so UI stays truthful to backend Cedar enforcement
+      setQuietMode(prev.privacy_quiet_mode);
+      setAutoEscalate(prev.family_auto_notify);
+      setWatchUntil(prev.watch_until_ist);
+      setContractSync('error');
     }
   };
 
@@ -147,16 +158,18 @@ export const TripCommand: React.FC<Props> = ({
 
   const handleToggleAutoPlay = async () => {
     if (autoPlaying) {
+      autoPlayCancelRef.current = true;
       setAutoPlaying(false);
       return;
     }
+    autoPlayCancelRef.current = false;
     if (activeStep >= checkpoints.length) {
-      // Wait for Step 1 to complete so the effect doesn't immediately cancel on stale activeStep=4
-      await onStep({
+      const ok = await onStep({
         checkpoint_step: 1,
         use_live_weather: useLiveWeather,
         fogpass_active: fogpassActive,
       });
+      if (autoPlayCancelRef.current || ok === false) return;
     }
     setAutoPlaying(true);
   };
@@ -179,8 +192,10 @@ export const TripCommand: React.FC<Props> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2.5 py-1.5 rounded-lg cursor-pointer">
+            <label htmlFor="cmd-live-weather" className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2.5 py-1.5 rounded-lg cursor-pointer">
               <input
+                id="cmd-live-weather"
+                name="use_live_weather"
                 type="checkbox"
                 checked={useLiveWeather}
                 onChange={(e) => setUseLiveWeather(e.target.checked)}
@@ -294,7 +309,7 @@ export const TripCommand: React.FC<Props> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
             <span className="text-xs text-slate-700">
               <strong>Demo Signature:</strong> Compare the stale optimistic ping (RED held) against
-              a 15m fresh ping releasing the lock <code>RED → AMBER</code>:
+              a {freshPingLabel} fresh ping releasing the lock <code>RED → AMBER</code>:
             </span>
             <button
               type="button"
@@ -308,7 +323,7 @@ export const TripCommand: React.FC<Props> = ({
               }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition"
             >
-              <Sparkles className="w-3.5 h-3.5" /> Test Fresh Ping (15m)
+              <Sparkles className="w-3.5 h-3.5" /> Test Fresh Ping ({freshPingLabel})
             </button>
           </div>
         )}
@@ -334,7 +349,7 @@ export const TripCommand: React.FC<Props> = ({
                   ? 'POST /contract synced'
                   : contractSync === 'saving'
                     ? 'Saving…'
-                    : 'Local preview'}
+                    : 'Sync failed — reverted'}
               </span>
             )}
           </div>
@@ -354,6 +369,9 @@ export const TripCommand: React.FC<Props> = ({
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
           <select
+            id="contract-watch-until"
+            name="watch_until_ist"
+            disabled={contractSync === 'saving'}
             aria-label="Fog-Watch contract deadline IST"
             value={watchUntil}
             onChange={(e) =>
@@ -372,6 +390,7 @@ export const TripCommand: React.FC<Props> = ({
 
           <button
             type="button"
+            disabled={contractSync === 'saving'}
             aria-pressed={quietMode}
             onClick={() =>
               void applyContract({
@@ -391,6 +410,7 @@ export const TripCommand: React.FC<Props> = ({
 
           <button
             type="button"
+            disabled={contractSync === 'saving'}
             aria-pressed={autoEscalate}
             onClick={() =>
               void applyContract({
@@ -456,11 +476,13 @@ export const TripCommand: React.FC<Props> = ({
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-              <label className="space-y-1">
+              <label htmlFor="stress-delay" className="space-y-1">
                 <span className="font-semibold text-slate-700">
                   Reported Delay: <span className="font-mono">{delaySlider}m</span>
                 </span>
                 <input
+                  id="stress-delay"
+                  name="reported_delay_min"
                   type="range"
                   min={0}
                   max={120}
@@ -469,11 +491,13 @@ export const TripCommand: React.FC<Props> = ({
                   className="w-full"
                 />
               </label>
-              <label className="space-y-1">
+              <label htmlFor="stress-age" className="space-y-1">
                 <span className="font-semibold text-slate-700">
                   Telemetry Age: <span className="font-mono">{ageSlider}m</span>
                 </span>
                 <input
+                  id="stress-age"
+                  name="telemetry_age_min"
                   type="range"
                   min={0}
                   max={90}
@@ -482,11 +506,13 @@ export const TripCommand: React.FC<Props> = ({
                   className="w-full"
                 />
               </label>
-              <label className="space-y-1">
+              <label htmlFor="stress-vis" className="space-y-1">
                 <span className="font-semibold text-slate-700">
                   Visibility: <span className="font-mono">{visSlider}m</span>
                 </span>
                 <input
+                  id="stress-vis"
+                  name="visibility_m"
                   type="range"
                   min={20}
                   max={2000}
@@ -496,9 +522,11 @@ export const TripCommand: React.FC<Props> = ({
                   className="w-full"
                 />
               </label>
-              <label className="space-y-1">
+              <label htmlFor="stress-mobility" className="space-y-1">
                 <span className="font-semibold text-slate-700">Mobility Profile</span>
                 <select
+                  id="stress-mobility"
+                  name="mobility"
                   value={mobility}
                   onChange={(e) => setMobility(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs text-slate-900"

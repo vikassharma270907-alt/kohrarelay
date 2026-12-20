@@ -34,7 +34,13 @@ export class KohraRelayStack extends cdk.Stack {
 
     const ackTimeoutSec = Number(this.node.tryGetContext('ackTimeoutSec') ?? 90);
     const alertEmail = this.node.tryGetContext('alertEmail') as string | undefined;
-    const enableScheduler = this.node.tryGetContext('enableScheduler') !== false;
+    const rawSched = this.node.tryGetContext('enableScheduler');
+    const enableScheduler = rawSched !== false && rawSched !== 'false';
+    const allowedOrigins = [
+      'https://main.d63d1fshq3nyp.amplifyapp.com',
+      'http://localhost:5173',
+      'http://127.0.0.1:5173',
+    ];
 
     // 1. DynamoDB single-table (on-demand PAY_PER_REQUEST, 7-day TTL, GSI1 active poller)
     const table = new dynamodb.Table(this, 'KohraRelayTable', {
@@ -60,8 +66,8 @@ export class KohraRelayStack extends cdk.Stack {
       cors: [
         {
           allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.HEAD],
-          allowedOrigins: ['*'],
-          allowedHeaders: ['*'],
+          allowedOrigins,
+          allowedHeaders: ['range'],
           maxAge: 3600,
         },
       ],
@@ -78,7 +84,7 @@ export class KohraRelayStack extends cdk.Stack {
       alertsTopic.addSubscription(new subs.EmailSubscription(alertEmail));
     }
 
-    // 4. AppSync Events API (managed WebSocket pub/sub, zero idle cost)
+    // 4. AppSync Events API (IAM publish from Lambdas; API_KEY strictly for browser subscribe)
     const eventApi = new appsync.EventApi(this, 'KohraRelayEventApi', {
       apiName: 'kohrarelay-events',
       authorizationConfig: {
@@ -90,9 +96,12 @@ export class KohraRelayStack extends cdk.Stack {
               expires: cdk.Expiration.after(cdk.Duration.days(90)),
             },
           },
+          {
+            authorizationType: appsync.AppSyncAuthorizationType.IAM,
+          },
         ],
         connectionAuthModeTypes: [appsync.AppSyncAuthorizationType.API_KEY],
-        defaultPublishAuthModeTypes: [appsync.AppSyncAuthorizationType.API_KEY],
+        defaultPublishAuthModeTypes: [appsync.AppSyncAuthorizationType.IAM],
         defaultSubscribeAuthModeTypes: [appsync.AppSyncAuthorizationType.API_KEY],
       },
     });
@@ -146,7 +155,8 @@ export class KohraRelayStack extends cdk.Stack {
       AUDIO_BUCKET: audioBucket.bucketName,
       ALERTS_TOPIC_ARN: alertsTopic.topicArn,
       APPSYNC_HTTP_DOMAIN: eventApi.httpDns,
-      APPSYNC_API_KEY: appSyncApiKey,
+      APPSYNC_AUTH_MODE: 'IAM',
+      ALLOWED_ORIGINS: allowedOrigins.join(','),
       BEDROCK_PRIMARY_MODEL: 'global.amazon.nova-2-lite-v1:0',
       BEDROCK_FALLBACK_MODEL: 'apac.amazon.nova-lite-v1:0',
       ACK_TIMEOUT_SEC: String(ackTimeoutSec),
@@ -211,36 +221,57 @@ export class KohraRelayStack extends cdk.Stack {
       'kohrarelay.handlers.sfn_tasks_handler.notify_passenger_wait_for_ack',
     );
     alertsTopic.grantPublish(notifyPassengerFn);
+    eventApi.grantPublish(notifyPassengerFn);
+    notifyPassengerFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['states:SendTaskFailure'],
+        resources: ['*'],
+      }),
+    );
 
     const escalateFamilyFn = makeFn(
       'EscalateFamilyFn',
       'kohrarelay.handlers.sfn_tasks_handler.escalate_to_family_wait_for_ack',
     );
     alertsTopic.grantPublish(escalateFamilyFn);
+    eventApi.grantPublish(escalateFamilyFn);
+    escalateFamilyFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['states:SendTaskFailure'],
+        resources: ['*'],
+      }),
+    );
 
     const failsafeFn = makeFn(
       'FailsafeBroadcastFn',
       'kohrarelay.handlers.sfn_tasks_handler.failsafe_broadcast_all',
     );
     alertsTopic.grantPublish(failsafeFn);
+    eventApi.grantPublish(failsafeFn);
 
     const closeIncidentFn = makeFn(
       'CloseRescueIncidentFn',
       'kohrarelay.handlers.sfn_tasks_handler.close_rescue_incident',
     );
+    eventApi.grantPublish(closeIncidentFn);
 
-    // 6. Standard Step Functions 5-State Workflow (explicit resultPath on every state & catch!)
+    // 6. Standard Step Functions 5-State Workflow (explicit resultPath & CedarDeniedError short-circuit!)
     const closeTask = new tasks.LambdaInvoke(this, 'CloseRescueIncident', {
       lambdaFunction: closeIncidentFn,
       payloadResponseOnly: true,
       resultPath: '$.closeResult',
     });
 
-    const failsafeTask = new tasks.LambdaInvoke(this, 'FailsafeBroadcastAll', {
+    const failsafeInvoke = new tasks.LambdaInvoke(this, 'FailsafeBroadcastAll', {
       lambdaFunction: failsafeFn,
       payloadResponseOnly: true,
       resultPath: '$.failsafeResult',
-    }).next(closeTask);
+    });
+    failsafeInvoke.addCatch(closeTask, {
+      errors: ['States.ALL'],
+      resultPath: '$.failsafeError',
+    });
+    const failsafeTask = failsafeInvoke.next(closeTask);
 
     const escalateToFamilyTask = new tasks.LambdaInvoke(this, 'EscalateToFamilyWaitForAck', {
       lambdaFunction: escalateFamilyFn,
@@ -253,6 +284,10 @@ export class KohraRelayStack extends cdk.Stack {
       }),
       taskTimeout: sfn.Timeout.duration(cdk.Duration.seconds(180)),
       resultPath: '$.escalationResult',
+    });
+    escalateToFamilyTask.addCatch(closeTask, {
+      errors: ['CedarDeniedError'],
+      resultPath: '$.cedarDenied',
     });
     escalateToFamilyTask.addCatch(failsafeTask, {
       errors: ['States.ALL'],
@@ -271,6 +306,10 @@ export class KohraRelayStack extends cdk.Stack {
       }),
       taskTimeout: sfn.Timeout.duration(cdk.Duration.seconds(ackTimeoutSec)),
       resultPath: '$.ackResult',
+    });
+    notifyPassengerTask.addCatch(closeTask, {
+      errors: ['CedarDeniedError'],
+      resultPath: '$.cedarDenied',
     });
     notifyPassengerTask.addCatch(escalateToFamilyTask, {
       errors: ['States.Timeout'],
@@ -308,7 +347,13 @@ export class KohraRelayStack extends cdk.Stack {
         'KohraRelayRescueStateMachine',
       ),
     });
-    audioBucket.grantRead(apiFn);
+    eventApi.grantPublish(apiFn);
+    apiFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:GetObject'],
+        resources: [audioBucket.arnForObjects('audio/*')],
+      }),
+    );
     apiFn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['states:StartExecution'],
@@ -327,7 +372,7 @@ export class KohraRelayStack extends cdk.Stack {
     const httpApi = new apigwv2.HttpApi(this, 'KohraRelayHttpApi', {
       apiName: 'kohrarelay-http-api',
       corsPreflight: {
-        allowOrigins: ['*'],
+        allowOrigins: allowedOrigins,
         allowHeaders: ['content-type', 'authorization'],
         allowMethods: [
           apigwv2.CorsHttpMethod.GET,
@@ -398,7 +443,7 @@ export class KohraRelayStack extends cdk.Stack {
     }
 
     // 9. EventBridge Scheduler periodic poller (GSI1 query — zero DynamoDB scans)
-    const monitorFn = makeFn('CorridorMonitorFn', 'kohrarelay.handlers.monitor_handler.handler');
+    const monitorFn = makeFn('CorridorMonitorFn', 'kohrarelay.handlers.monitor_handler.handler', 60);
     if (enableScheduler) {
       const schedulerRole = new iam.Role(this, 'SchedulerInvokeRole', {
         assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com'),
@@ -424,8 +469,16 @@ export class KohraRelayStack extends cdk.Stack {
     dashboard.addWidgets(
       new cloudwatch.GraphWidget({
         title: 'Lambda Invocations & Errors',
-        left: [apiFn.metricInvocations(), generatePlanFn.metricInvocations()],
-        right: [apiFn.metricErrors(), generatePlanFn.metricErrors()],
+        left: [apiFn.metricInvocations(), generatePlanFn.metricInvocations(), monitorFn.metricInvocations()],
+        right: [
+          apiFn.metricErrors(),
+          generatePlanFn.metricErrors(),
+          notifyPassengerFn.metricErrors(),
+          escalateFamilyFn.metricErrors(),
+          failsafeFn.metricErrors(),
+          closeIncidentFn.metricErrors(),
+          monitorFn.metricErrors(),
+        ],
       }),
       new cloudwatch.GraphWidget({
         title: 'Step Functions Executions & Timeouts',
@@ -489,9 +542,9 @@ export class KohraRelayStack extends cdk.Stack {
         width: 24,
         left: [
           new cloudwatch.MathExpression({
-            expression: "SEARCH('{KohraRelay,HubCode} MetricName=\"CorridorVisibilityM\"', 'Average', 300)",
+            expression: "SEARCH('{KohraRelay,HubCode} MetricName=\"CorridorVisibilityM\"', 'Average', 900)",
             label: 'Corridor Visibility (m)',
-            period: cdk.Duration.minutes(5),
+            period: cdk.Duration.minutes(15),
             usingMetrics: {},
           }),
         ],

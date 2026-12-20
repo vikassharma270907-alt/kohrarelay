@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from typing import Any, Callable
 
-from kohrarelay.policy_guard import assert_cedar_allowed
+from kohrarelay.policy_guard import CedarPolicyDeniedError, check_cedar_allowed
 
 AWS_REGION = os.getenv("AWS_REGION", "ap-south-1")
 AUDIO_BUCKET = os.getenv("AUDIO_BUCKET", "")
 
 _SAFE_KEY_RE = re.compile(r"[^A-Za-z0-9_-]+")
-_SENTENCE_END_RE = re.compile(r"[.।!?](?:\s|$)")
+_SENTENCE_END_RE = re.compile(r"[.।॥!?](?:\s|$)")
 
 _POLLY_CLIENTS: dict[str, Any] = {}
 _S3_CLIENTS: dict[str, Any] = {}
@@ -24,7 +25,7 @@ def sanitize_key_segment(value: str, fallback: str = "unknown") -> str:
     return cleaned[:64] or fallback
 
 
-def truncate_on_sentence_boundary(text: str, max_chars: int = 900) -> str:
+def truncate_on_sentence_boundary(text: str, max_chars: int = 900, lang_code: str = "en-IN") -> str:
     """Truncate text cleanly at a sentence boundary (supports English and Devanagari danda)."""
     normalized = str(text or "").strip()
     if len(normalized) <= max_chars:
@@ -37,7 +38,8 @@ def truncate_on_sentence_boundary(text: str, max_chars: int = 900) -> str:
         return window[:last_end].strip()
     space_idx = window.rfind(" ")
     if space_idx >= max_chars // 2:
-        return window[:space_idx].rstrip(" ,;:-") + "."
+        terminator = "।" if lang_code.startswith("hi") else "."
+        return window[:space_idx].rstrip(" ,;:-।॥") + terminator
     return window.rstrip()
 
 
@@ -82,10 +84,16 @@ def synthesize_and_upload_voice_briefs(
 ) -> dict[str, Any]:
     """Gate via Cedar, synthesize en-IN and hi-IN Kajal MP3s, upload to private S3."""
     trip_id = str(trip.get("trip_id") or trip.get("tripId") or "unknown")
-    decision = assert_cedar_allowed(
+    safe_trip = sanitize_key_segment(trip_id, "trip")
+    safe_rescue = sanitize_key_segment(rescue_id, "rescue")
+    key_en = f"audio/{safe_trip}/{safe_rescue}_en.mp3"
+    key_hi = f"audio/{safe_trip}/{safe_rescue}_hi.mp3"
+
+    trip_for_cedar = {**trip, "trip_id": safe_trip}
+    decision = check_cedar_allowed(
         'Agent::"kohrarelay-planner"',
         'Action::"generate_voice_brief"',
-        trip,
+        trip_for_cedar,
         {"risk_state": risk_state},
     )
     if audit_writer:
@@ -95,14 +103,12 @@ def synthesize_and_upload_voice_briefs(
                 "action": 'Action::"generate_voice_brief"',
                 "decision": decision["decision"],
                 "policy_ids": decision["policy_ids"],
+                "reason": decision.get("reason", ""),
                 "context_snapshot": {"risk_state": risk_state},
             }
         )
-
-    safe_trip = sanitize_key_segment(trip_id, "trip")
-    safe_rescue = sanitize_key_segment(rescue_id, "rescue")
-    key_en = f"audio/{safe_trip}/{safe_rescue}_en.mp3"
-    key_hi = f"audio/{safe_trip}/{safe_rescue}_hi.mp3"
+    if not decision["allowed"]:
+        raise CedarPolicyDeniedError(decision)
 
     if not AUDIO_BUCKET:
         return {
@@ -134,7 +140,7 @@ def synthesize_and_upload_voice_briefs(
         ("en-IN", english_brief, key_en),
         ("hi-IN", hindi_brief, key_hi),
     ]:
-        text = truncate_on_sentence_boundary(raw_text, 900)
+        text = truncate_on_sentence_boundary(raw_text, 900, lang_code=lang_code)
         if not text:
             errors.append(f"{lang_code}:empty_brief")
             continue
@@ -146,7 +152,11 @@ def synthesize_and_upload_voice_briefs(
                 LanguageCode=lang_code,
                 Text=text,
             )
-            audio_bytes = resp["AudioStream"].read()
+            with contextlib.closing(resp["AudioStream"]) as stream:
+                audio_bytes = stream.read()
+            if not audio_bytes:
+                errors.append(f"{lang_code}:empty_audio")
+                continue
             polly_chars += len(text)
             s3.put_object(
                 Bucket=AUDIO_BUCKET,
@@ -183,6 +193,8 @@ def synthesize_and_upload_voice_briefs(
 def mint_presigned_audio_url(s3_key: str | None, expires_in: int = 900) -> str | None:
     """Dynamically mint a 15-minute presigned S3 get_object URL (never stored statically)."""
     if not s3_key or not AUDIO_BUCKET:
+        return None
+    if not s3_key.startswith("audio/") or ".." in s3_key:
         return None
     try:
         s3 = _get_s3_client(AWS_REGION)

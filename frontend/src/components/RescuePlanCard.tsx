@@ -57,6 +57,9 @@ const TRACE_STATUS_CLS: Record<string, string> = {
   ALLOW: 'bg-emerald-50 border-emerald-300 text-emerald-900',
   PASS: 'bg-emerald-50 border-emerald-300 text-emerald-900',
   FALLBACK: 'bg-amber-50 border-amber-300 text-amber-950',
+  WARN: 'bg-amber-50 border-amber-300 text-amber-950',
+  SKIPPED: 'bg-slate-100 border-slate-300 text-slate-700',
+  REJECTED: 'bg-red-50 border-red-300 text-red-900',
   DENY: 'bg-red-50 border-red-300 text-red-900',
   ERROR: 'bg-red-50 border-red-300 text-red-900',
 };
@@ -66,6 +69,10 @@ const FEASIBILITY_STYLE: Record<string, string> = {
   TIGHT: 'bg-amber-100 text-amber-900 border-amber-300',
   AT_RISK: 'bg-red-100 text-red-900 border-red-300',
 };
+
+function isSafeHttpsUrl(url?: string | null): url is string {
+  return typeof url === 'string' && url.startsWith('https://');
+}
 
 export const RescuePlanCard: React.FC<Props> = ({
   tripId,
@@ -80,7 +87,10 @@ export const RescuePlanCard: React.FC<Props> = ({
   const [speaking, setSpeaking] = useState<'en' | 'hi' | null>(null);
   const [copiedSms, setCopiedSms] = useState(false);
   const [offlineSaved, setOfflineSaved] = useState(false);
+  const [audioErr, setAudioErr] = useState<{ en?: boolean; hi?: boolean }>({});
   const copyTimerRef = useRef<number | null>(null);
+  const audioEnRef = useRef<HTMLAudioElement | null>(null);
+  const audioHiRef = useRef<HTMLAudioElement | null>(null);
 
   // Reset selected option & cancel Web Speech when switching trips/rescues or unmounting
   useEffect(() => {
@@ -119,6 +129,55 @@ export const RescuePlanCard: React.FC<Props> = ({
           Idle while connection state is GREEN or AMBER. Step to <strong>Step 3 (MTJ / GZB)</strong>{' '}
           or simulate high delay to trigger the Cedar-gated Strands Agent + Polly Kajal rescue
           workflow.
+        </p>
+      </div>
+    );
+  }
+
+  // Explicit Cedar-denied and FAILSAFE terminal states checked BEFORE PLANNING spinner
+  if (rescue.status === 'CEDAR_DENIED' || rescue.status === 'ESCALATION_DENIED') {
+    return (
+      <div
+        role="alert"
+        className="bg-red-50 rounded-xl border-2 border-red-400 p-4 shadow-sm space-y-2"
+      >
+        <div className="flex items-center gap-2 text-sm font-bold text-red-950">
+          <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+          Cedar Policy Blocked Rescue Action · {rescue.rescue_id} ({rescue.status})
+        </div>
+        <p className="text-xs text-red-900">
+          AWS Cedar denied this action fail-closed
+          {rescue.cedar_reason ? (
+            <>
+              {' '}
+              (<code className="font-mono font-bold">{rescue.cedar_reason}</code>)
+            </>
+          ) : null}
+          . Inspect the Cedar Audit Drawer for the exact policy decision.
+        </p>
+      </div>
+    );
+  }
+
+  if (rescue.status === 'FAILSAFE') {
+    return (
+      <div
+        role="alert"
+        className="bg-amber-50 rounded-xl border-2 border-amber-500 p-4 shadow-sm space-y-2"
+      >
+        <div className="flex items-center gap-2 text-sm font-bold text-amber-950">
+          <AlertCircle className="w-4 h-4 text-amber-800 shrink-0" />
+          Emergency Failsafe Broadcast Active · {rescue.rescue_id} (FAILSAFE)
+        </div>
+        <p className="text-xs text-amber-950">
+          Automated workflow hit an error and triggered SNS/AppSync emergency broadcast
+          {rescue.failsafe_reason ? (
+            <>
+              {' '}
+              (<code className="font-mono font-bold">{rescue.failsafe_reason}</code>)
+            </>
+          ) : null}
+          . Verify onward trains directly via NTES or Rail Madad <strong>139</strong>.
         </p>
       </div>
     );
@@ -163,31 +222,6 @@ export const RescuePlanCard: React.FC<Props> = ({
     );
   }
 
-  // Explicit Cedar-denied state (fail-closed)
-  if (rescue.status === 'CEDAR_DENIED' || rescue.status === 'ESCALATION_DENIED') {
-    return (
-      <div
-        role="alert"
-        className="bg-red-50 rounded-xl border-2 border-red-400 p-4 shadow-sm space-y-2"
-      >
-        <div className="flex items-center gap-2 text-sm font-bold text-red-950">
-          <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
-          Cedar Policy Blocked Rescue Action · {rescue.rescue_id} ({rescue.status})
-        </div>
-        <p className="text-xs text-red-900">
-          AWS Cedar denied this action fail-closed
-          {rescue.cedar_reason ? (
-            <>
-              {' '}
-              (<code className="font-mono font-bold">{rescue.cedar_reason}</code>)
-            </>
-          ) : null}
-          . Inspect the Cedar Audit Drawer for the exact policy decision.
-        </p>
-      </div>
-    );
-  }
-
   const plan = rescue.plan_json;
   if (!plan) return null;
 
@@ -214,7 +248,7 @@ export const RescuePlanCard: React.FC<Props> = ({
   const telInputTokens = tel?.input_tokens ?? plan.input_tokens ?? null;
   const telOutputTokens = tel?.output_tokens ?? plan.output_tokens ?? null;
   const telEstCostUsd = tel?.est_cost_usd ?? plan.est_cost_usd ?? null;
-  const telPollyChars = tel?.polly_chars ?? plan.polly_chars ?? null;
+  const telPollyChars = tel?.polly_chars ?? plan.polly_chars ?? rescue.polly_chars ?? null;
   const telModelRaw = tel?.model_id ?? plan.model_id ?? null;
   const telIsFallback = tel?.is_fallback ?? isFallback;
   const hasTelemetry =
@@ -261,12 +295,21 @@ export const RescuePlanCard: React.FC<Props> = ({
           },
         ];
 
+  const safeAudioEn = isSafeHttpsUrl(rescue.audio_url_en) ? rescue.audio_url_en : null;
+  const safeAudioHi = isSafeHttpsUrl(rescue.audio_url_hi) ? rescue.audio_url_hi : null;
   const effectiveVis = typeof visibilityM === 'number' ? visibilityM : 240;
   const ncrTransfer = computeNcrMetroVsCab(effectiveVis);
-  const showNcrCalc = hubCode === 'NDLS' || hubCode === 'NZM' || hubCode === 'DLI';
+  const showNcrCalc = hubCode === 'NDLS';
 
   const speakBrowserFallback = (text: string, lang: 'en' | 'hi') => {
     if (!('speechSynthesis' in window)) return;
+    if (speaking === lang) {
+      window.speechSynthesis.cancel();
+      setSpeaking(null);
+      return;
+    }
+    audioEnRef.current?.pause();
+    audioHiRef.current?.pause();
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
@@ -278,16 +321,32 @@ export const RescuePlanCard: React.FC<Props> = ({
   };
 
   const handleCopySms = async () => {
+    let copied = false;
     try {
       await navigator.clipboard.writeText(smsDigest);
+      copied = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = smsDigest;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
       setCopiedSms(true);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => {
         setCopiedSms(false);
         copyTimerRef.current = null;
       }, 2000);
-    } catch {
-      // ignore clipboard errors in restricted browsers
     }
   };
 
@@ -394,10 +453,10 @@ export const RescuePlanCard: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Horizontal Strands Step-by-Step Trace Pill Strip */}
+        {/* Wrapped Strands Step-by-Step Trace Pill Strip (never clipped on desktop/mobile) */}
         <div
           aria-label="Strands rescue workflow execution trace"
-          className="flex items-center gap-1.5 overflow-x-auto pb-1 thin-scroll"
+          className="flex flex-wrap items-center gap-1.5"
         >
           {traceSteps.map((st, idx) => {
             const cls =
@@ -426,9 +485,22 @@ export const RescuePlanCard: React.FC<Props> = ({
         {isFallback && (
           <div className="flex items-start gap-2 rounded-lg bg-amber-50 border border-amber-300 p-2.5 text-xs text-amber-950">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-800" />
-            <div>
-              <strong>Honest Fallback Active:</strong> Verified deterministic rescue template shown
-              ({plan.fallback_reason || 'local mode'}). Never disguised as LLM output.
+            <div className="space-y-1 min-w-0">
+              <div>
+                <strong>Honest Fallback Active:</strong> Verified deterministic rescue template
+                shown (Bedrock unavailable in this AWS account). Never disguised as LLM output.
+              </div>
+              {plan.fallback_reason &&
+                (readOnly ? (
+                  <details className="text-[11px] text-amber-900">
+                    <summary className="cursor-pointer font-semibold">Technical detail</summary>
+                    <p className="font-mono mt-1 break-words">{plan.fallback_reason}</p>
+                  </details>
+                ) : (
+                  <p className="font-mono text-[11px] text-amber-900 break-words">
+                    {plan.fallback_reason}
+                  </p>
+                ))}
             </div>
           </div>
         )}
@@ -440,27 +512,33 @@ export const RescuePlanCard: React.FC<Props> = ({
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
                 English Brief (en-IN · Kajal)
               </span>
-              {!rescue.audio_url_en && (
+              {!safeAudioEn && (
                 <button
                   type="button"
                   onClick={() => speakBrowserFallback(plan.english_brief, 'en')}
                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-800 hover:underline"
                 >
-                  <Volume2 className="w-3.5 h-3.5" /> {speaking === 'en' ? 'Speaking...' : 'Play EN'}
+                  <Volume2 className="w-3.5 h-3.5" /> {speaking === 'en' ? 'Stop EN' : 'Play EN'}
                 </button>
               )}
             </div>
             <p className="text-xs text-slate-900 leading-relaxed">{plan.english_brief}</p>
-            {rescue.audio_url_en ? (
+            {safeAudioEn && !audioErr.en ? (
               <audio
-                key={rescue.audio_url_en}
+                ref={audioEnRef}
+                key={safeAudioEn}
                 controls
+                aria-label="English voice rescue brief by Amazon Polly Kajal"
                 className="w-full h-8"
-                src={rescue.audio_url_en}
+                src={safeAudioEn}
+                onPlay={() => audioHiRef.current?.pause()}
+                onError={() => setAudioErr((prev) => ({ ...prev, en: true }))}
               />
             ) : (
               <p className="text-[11px] font-mono text-slate-600">
-                Local preview: Web Speech fallback (AWS deploys Polly Kajal MP3 → private S3 URL).
+                {audioErr.en
+                  ? 'Presigned S3 audio expired — refresh page or use Play EN fallback.'
+                  : 'Local preview: Web Speech fallback (AWS deploys Polly Kajal MP3 → private S3 URL).'}
               </p>
             )}
           </div>
@@ -470,27 +548,33 @@ export const RescuePlanCard: React.FC<Props> = ({
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
                 Hindi Brief (hi-IN · Kajal)
               </span>
-              {!rescue.audio_url_hi && (
+              {!safeAudioHi && (
                 <button
                   type="button"
                   onClick={() => speakBrowserFallback(plan.hindi_brief, 'hi')}
                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-800 hover:underline"
                 >
-                  <Volume2 className="w-3.5 h-3.5" /> {speaking === 'hi' ? 'Speaking...' : 'Play HI'}
+                  <Volume2 className="w-3.5 h-3.5" /> {speaking === 'hi' ? 'Stop HI' : 'Play HI'}
                 </button>
               )}
             </div>
             <p className="text-xs text-slate-900 leading-relaxed">{plan.hindi_brief}</p>
-            {rescue.audio_url_hi ? (
+            {safeAudioHi && !audioErr.hi ? (
               <audio
-                key={rescue.audio_url_hi}
+                ref={audioHiRef}
+                key={safeAudioHi}
                 controls
+                aria-label="Hindi voice rescue brief by Amazon Polly Kajal"
                 className="w-full h-8"
-                src={rescue.audio_url_hi}
+                src={safeAudioHi}
+                onPlay={() => audioEnRef.current?.pause()}
+                onError={() => setAudioErr((prev) => ({ ...prev, hi: true }))}
               />
             ) : (
               <p className="text-[11px] font-mono text-slate-600">
-                Local preview: Web Speech fallback (AWS deploys Polly Kajal MP3 → private S3 URL).
+                {audioErr.hi
+                  ? 'Presigned S3 audio expired — refresh page or use Play HI fallback.'
+                  : 'Local preview: Web Speech fallback (AWS deploys Polly Kajal MP3 → private S3 URL).'}
               </p>
             )}
           </div>
@@ -563,7 +647,8 @@ export const RescuePlanCard: React.FC<Props> = ({
             {rankedOptions.map((opt, idx) => {
               const active = activeOptId === opt.id;
               const feasClass =
-                FEASIBILITY_STYLE[opt.feasibility || 'MAKEABLE'] || FEASIBILITY_STYLE.MAKEABLE;
+                FEASIBILITY_STYLE[opt.feasibility || ''] ||
+                'bg-slate-100 text-slate-800 border-slate-300';
               return (
                 <button
                   key={opt.id}

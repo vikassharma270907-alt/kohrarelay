@@ -64,6 +64,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:  # noqa: ARG
 
         hub_code = str(trip.get("hub_code", "NDLS")).upper()
         station = corridors["stations"].get(hub_code, corridors["stations"]["NDLS"])
+        validated_hub = str(station.get("code") or "NDLS").upper()
         weather = fetch_corridor_weather(station["lat"], station["lon"], timeout=4.0)
         checked_at_ist = _now_ist_str()
 
@@ -71,17 +72,19 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:  # noqa: ARG
             vis_m = float(weather["visibility_m"])
             store.update_trip_state(
                 trip_id,
+                trip_active=True,  # Advances GSI1SK by +15m so trips >25 rotate fairly
                 extra_updates={
                     "last_weather_check_ist": weather.get("observed_hour_ist") or checked_at_ist,
                     "last_visibility_m": vis_m,
                     "last_weather_source": weather.get("source_badge", "LIVE_WEATHER"),
                 },
             )
-            _emit_visibility_metric(hub_code, vis_m)
+            _emit_visibility_metric(validated_hub, vis_m)
             live_weather_ok += 1
         else:
             store.update_trip_state(
                 trip_id,
+                trip_active=True,
                 extra_updates={
                     "last_weather_check_ist": checked_at_ist,
                     "last_weather_source": "WEATHER_FALLBACK",

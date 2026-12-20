@@ -138,16 +138,32 @@ export const FamilyRelayConsole: React.FC<Props> = ({
 
   const handleCopyFamilyLink = async () => {
     if (!familyShareUrl) return;
+    let copied = false;
     try {
       await navigator.clipboard.writeText(familyShareUrl);
+      copied = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = familyShareUrl;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
       setCopiedLink(true);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => {
         setCopiedLink(false);
         copyTimerRef.current = null;
       }, 2000);
-    } catch {
-      // fallback prompt ignored
     }
   };
 
@@ -227,7 +243,7 @@ export const FamilyRelayConsole: React.FC<Props> = ({
               type="button"
               onClick={() => setExpiredMode(!isExpiredDemo)}
               aria-pressed={isExpiredDemo}
-              className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border text-[11px] font-bold transition ${
+              className={`flex-1 min-w-[160px] inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border text-[11px] font-bold transition ${
                 isExpiredDemo
                   ? 'bg-red-700 border-red-800 text-white hover:bg-red-800'
                   : 'bg-amber-50 border-amber-300 text-amber-950 hover:bg-amber-100'
@@ -273,7 +289,11 @@ export const FamilyRelayConsole: React.FC<Props> = ({
         </div>
       )}
 
-      <div className={isExpiredDemo ? 'opacity-55 pointer-events-none select-none space-y-3' : 'space-y-3'}>
+      <div
+        aria-hidden={isExpiredDemo || undefined}
+        {...(isExpiredDemo ? ({ inert: '' } as React.HTMLAttributes<HTMLDivElement>) : {})}
+        className={isExpiredDemo ? 'opacity-55 pointer-events-none select-none space-y-3' : 'space-y-3'}
+      >
 
       {!rescue && (
         <p className="text-xs text-slate-600">
@@ -310,7 +330,7 @@ export const FamilyRelayConsole: React.FC<Props> = ({
             <div
               className="h-full bg-amber-600 transition-all duration-300"
               style={{
-                width: `${Math.min(100, (remainingSec / (rescue.ack_timeout_sec ?? 90)) * 100)}%`,
+                width: `${Math.min(100, (remainingSec / Math.max(1, rescue.ack_timeout_sec ?? 90)) * 100)}%`,
               }}
             />
           </div>
@@ -360,7 +380,7 @@ export const FamilyRelayConsole: React.FC<Props> = ({
               <button
                 key={note}
                 type="button"
-                disabled={busy}
+                disabled={busy || isExpiredDemo}
                 onClick={() => onFamilyAcknowledge(defaultOptionId, note)}
                 className={`w-full py-2 px-3 rounded-lg text-xs font-bold transition disabled:opacity-50 ${
                   idx === 0
@@ -394,6 +414,26 @@ export const FamilyRelayConsole: React.FC<Props> = ({
         </div>
       )}
 
+      {rescue && rescue.status === 'FAILSAFE' && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg bg-amber-100 border border-amber-500 p-3 text-xs text-amber-950"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-800" />
+          <div>
+            <strong>Emergency Failsafe Broadcast:</strong> Automated workflow errored and triggered
+            emergency alert
+            {rescue.failsafe_reason ? (
+              <>
+                {' '}
+                (<code className="font-mono font-bold">{rescue.failsafe_reason}</code>)
+              </>
+            ) : null}
+            .
+          </div>
+        </div>
+      )}
+
       {rescue && closed && (
         <div
           role="status"
@@ -402,7 +442,13 @@ export const FamilyRelayConsole: React.FC<Props> = ({
         >
           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
           <div>
-            Loop closed via <code className="font-mono">SendTaskSuccess</code> ({rescue.acked_by}).
+            {rescue.acked_by ? (
+              <>
+                Loop closed via <code className="font-mono">SendTaskSuccess</code> ({rescue.acked_by}).
+              </>
+            ) : (
+              <>Incident closed ({rescue.status}) — verify live train status via NTES / 139.</>
+            )}
             {rescue.ack_note && (
               <div className="mt-0.5 text-emerald-800 font-normal">Note: &ldquo;{rescue.ack_note}&rdquo;</div>
             )}

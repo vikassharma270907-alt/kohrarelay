@@ -38,7 +38,7 @@ Every December across North India's Indo-Gangetic rail corridors, dense radiatio
 Because open real-time IRCTC PNR APIs are unavailable, rail delay pings use explicitly labeled `REPLAY_DEC17`, `REPLAY_CNB-NDLS-UMB`, and `SIMULATED_PING` fixtures paired with live keyless Open-Meteo weather (`LIVE_WEATHER`). IMD visibility bands are standard; the `0.28 min/km` fog penalty, staleness variance, hysteresis thresholds, and Delhi-NCR Metro-vs-Cab estimates are calibrated engineering heuristics, not official Indian Railways or DMRC formulas. On this fresh AWS account, Bedrock Converse API currently returns `ValidationException: Operation not allowed` (both `global.amazon.nova-2-lite-v1:0` and `apac.amazon.nova-lite-v1:0`); KohraRelay faithfully surfaces `deterministic_fallback_bedrock_unavailable` + the exact error + `21/21 facts verified` + `$0.00` cost receipt instead of disguising a template as LLM output.
 
 ### AI Coding Tools Used (Mandatory Disclosure)
-- **Antigravity (Google DeepMind — Gemini Helium)** for architecture audit, feature implementation, CDK v2 stack authoring, `cedarpy 4.12.2` / ARM64 bundling, live `ap-south-1` deployment & debugging, automated verification (`52/52` pytest, `7/7` cloud smoke, `8/8` signed-out browser QA), and documentation.
+- **Antigravity (Google DeepMind — Gemini Helium)** for architecture audit, feature implementation, CDK v2 stack authoring, `cedarpy 4.12.2` / ARM64 bundling, live `ap-south-1` deployment & debugging, automated verification (`53/53` pytest, `9/9` cloud smoke, signed-out browser QA), and documentation.
 - *(Add any other AI coding tool you used personally, e.g., Claude Code, Kiro, Cursor, or Codex.)*
 
 ---
@@ -83,7 +83,7 @@ One AWS CDK v2 TypeScript stack deploys 12 serverless services:
 
 ### 4. How I Measured It & What It Still Cannot Do
 - **30-Case Deterministic Backtest (`EVALUATION.md`):** Naive Point Tracker suffered an **`81.2%` false-clear rate** (`Brier 0.4333`); KohraRelay cut false clears to **`18.8%`** (`Brier 0.1832`, `100%` precision, `0%` false alarms) and published all **3 misses** honestly: `BPL-15` (edge cutoff in `AMBER`), `BPL-16` (`>4h` GPS blackout), and `CNB-14` (clear-sky track diversion).
-- **Live Verification:** `52/52` pytest · `7/7` cloud smoke (`smoke_live.py`) · `8/8` isolated signed-out browser QA (`19-case Cedar matrix: 7 ALLOW / 12 DENY`, zero CORS/4xx/5xx errors).
+- **Live Verification:** `53/53` pytest · `9/9` cloud smoke (`smoke_live.py`) · isolated signed-out browser QA (`19-case Cedar matrix: 7 ALLOW / 12 DENY`, IAM-signed AppSync publish rejecting anon `API_KEY` with HTTP `401`, CSP/HSTS headers, zero CORS/4xx/5xx errors).
 - **Honest Limits:** Public real-time IRCTC PNR APIs are unavailable, so rail pings use labeled replay/simulation fixtures paired with live Open-Meteo weather; delay/transfer/Metro-vs-Cab constants are calibrated heuristics rather than official Indian Railways or DMRC standards.
 
 ---

@@ -3,7 +3,7 @@ import { Server, ShieldCheck, Info } from 'lucide-react';
 
 const AWS_SERVICES = [
   ['AWS Amplify Hosting', 'Zero-login React/Vite SPA delivery (avoids fresh-account CloudFront holds)'],
-  ['API Gateway HTTP API v2', '9 CORS-enabled routes (/health, /sweep, /policy-matrix) + 10 rps throttling'],
+  ['API Gateway HTTP API v2', '10 CORS-enabled routes (/health, /sweep, /policy-matrix, /contract) + 10 rps throttling'],
   ['AWS Lambda (Python 3.12 ARM64)', '512 MB, NO reserved concurrency (fresh-account safe, $0 idle)'],
   ['Amazon DynamoDB (Single-Table)', 'PAY_PER_REQUEST, 7-day TTL, GSI1 poller, conditional rescue lock'],
   ['AWS Step Functions Standard', '5-state waitForTaskToken flow with explicit resultPath & failsafe catch'],
@@ -156,7 +156,7 @@ export const ArchitectureView: React.FC = () => (
           markerEnd="url(#arrWs)"
         />
         <path
-          d="M30 192 Q2 130 30 68"
+          d="M30 192 Q18 130 30 68"
           stroke="#1D4ED8"
           strokeWidth="1.8"
           strokeDasharray="4 3"
@@ -164,7 +164,7 @@ export const ArchitectureView: React.FC = () => (
           markerEnd="url(#arrWs)"
         />
         <path
-          d="M30 80 Q21 130 30 176"
+          d="M30 80 Q23 130 30 176"
           stroke="#1D4ED8"
           strokeWidth="1.5"
           strokeDasharray="4 3"

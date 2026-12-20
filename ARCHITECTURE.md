@@ -1,7 +1,7 @@
 # KohraRelay Architecture & Audit Reference
 
 > **Region:** `ap-south-1` (Mumbai) · **Stack:** AWS CDK v2 (TypeScript) + Python 3.12 ARM64 + React/Vite/Tailwind  
-> **Post-Hackathon Idle Cost:** **`$0.00/month`** · **Pure-Core Tests:** `52/52 passing` (see [`EVALUATION.md`](EVALUATION.md) for the 30-case deterministic backtest)
+> **Post-Hackathon Idle Cost:** **`$0.00/month`** · **Pure-Core Tests:** `53/53 passing` (see [`EVALUATION.md`](EVALUATION.md) for the 30-case deterministic backtest)
 
 ---
 
@@ -12,7 +12,7 @@ flowchart LR
   subgraph Edge["Edge & Clients"]
     SPA["Passenger & Family SPA\n(AWS Amplify Hosting)"]
     APIGW["API Gateway HTTP API v2\n(10 routes · 10 rps / burst 20)"]
-    WS["AppSync Events WS\n(API Key 90d · ka 60s watchdog)"]
+    WS["AppSync Events WS\n(IAM Publish · API Key Subscribe · ka 60s)"]
   end
 
   subgraph Core["Deterministic Core"]
@@ -101,7 +101,7 @@ LLMs **never** compute risk probabilities, transition hysteresis states, mutate 
 | **Reliability** | Silent failsafe loss before `CLOSED`, duplicate SFN launches, weather crashes | Durable `FAILSAFE` audit/status write (survives DDB failure), DynamoDB conditional lock, 3-tier Bedrock fallback, `WEATHER_FALLBACK` | Single-region (`ap-south-1`); synthetic backtest shows blind spots on `>4h` blackouts and unmodeled track diversions ([`EVALUATION.md`](EVALUATION.md)). |
 | **Performance** | Blocking WS publishes, uncached SDK clients | Cached `boto3` clients per container, `2.5s` AppSync publish timeout, `GSI1` active-trip queries (zero scans), ARM64 Lambdas | Cold starts on Python `3.12` + `strands-agents` + `cedarpy` take ~1.5–3s (acceptable for async rescue workflows). |
 | **Cost / FinOps** | Uncapped polling & verbose Polly synthesis | `$0.00/mo` idle serverless, 7d DDB/S3 TTL, 10 rps throttle, 900c sentence cap, per-run `telemetry.est_cost_usd` receipt | Worst-case 500-run gross cost (`$5.51`) assumes paid Polly with zero free tier; Nova 2 Lite pricing is an upper-bound estimate. |
-| **Operational Excellence** | Opaque agent decisions, missing telemetry | 5-widget `KohraRelay-Ops` CloudWatch dashboard (Lambda, SFN, Bedrock PlanSource, Cedar decisions, Visibility), `smoke_live.py`, `50/50` pytest | Per-trip `family_email` inputs are stored only; live SNS email uses stack-level `-c alertEmail=...`. |
+| **Operational Excellence** | Opaque agent decisions, missing telemetry | 5-widget `KohraRelay-Ops` CloudWatch dashboard (Lambda, SFN, Bedrock PlanSource, Cedar decisions, Visibility), `smoke_live.py` (`9/9`), `53/53` pytest | Per-trip `family_email` inputs are stored only; live SNS email uses stack-level `-c alertEmail=...`. |
 | **Sustainability** | Always-on compute & oversized models | Scale-to-zero Graviton ARM64 Lambdas, on-demand DynamoDB, Nova Lite tiering, deterministic local fallback on `$0` compute | 15m EventBridge poller queries Open-Meteo only when `STATUS#ACTIVE` trips exist in `GSI1`. |
 
 ---

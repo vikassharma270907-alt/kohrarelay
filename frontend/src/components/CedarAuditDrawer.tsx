@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Shield,
   Lock,
@@ -42,8 +42,10 @@ export const CedarAuditDrawer: React.FC<Props> = ({
   const [matrixLoading, setMatrixLoading] = useState(false);
   const [matrixError, setMatrixError] = useState<string | null>(null);
   const [matrix, setMatrix] = useState<PolicyMatrixResponse | null>(null);
+  const activeTripIdRef = useRef(tripId);
 
   useEffect(() => {
+    activeTripIdRef.current = tripId;
     setMatrix(null);
     setMatrixError(null);
   }, [tripId]);
@@ -52,20 +54,28 @@ export const CedarAuditDrawer: React.FC<Props> = ({
     const next = !showMatrix;
     setShowMatrix(next);
     if (next && !matrix && tripId) {
+      const requestedTrip = tripId;
       setMatrixLoading(true);
       setMatrixError(null);
       try {
-        const res = await getPolicyMatrix(tripId);
+        const res = await getPolicyMatrix(requestedTrip);
         if (!res?.matrix?.summary || !Array.isArray(res.matrix.cases)) {
           throw new Error('Unexpected policy matrix response format');
         }
-        setMatrix(res);
+        if (activeTripIdRef.current === requestedTrip) {
+          setMatrix(res);
+        }
       } catch (e) {
-        setMatrixError(
-          `Simulation matrix endpoint unavailable (${(e as Error).message}). Restart backend to enable GET /policy-matrix.`,
-        );
+        if (activeTripIdRef.current === requestedTrip) {
+          const msg = e instanceof Error ? e.message : String(e);
+          setMatrixError(
+            `Simulation matrix endpoint unavailable (${msg}). Restart backend to enable GET /policy-matrix.`,
+          );
+        }
       } finally {
-        setMatrixLoading(false);
+        if (activeTripIdRef.current === requestedTrip) {
+          setMatrixLoading(false);
+        }
       }
     }
   };

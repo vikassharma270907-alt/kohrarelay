@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.metadata
 import json
 import logging
@@ -34,11 +35,29 @@ ACK_TIMEOUT_SEC = int(float(os.getenv("ACK_TIMEOUT_SEC", "90")))
 _IST = timezone(timedelta(hours=5, minutes=30))
 _VALID_ACTORS = ("passenger", "family")
 _ACTION_RE = re.compile(r"^[A-Za-z0-9_:-]{1,64}$")
-_SAFE_TRIP_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+_SAFE_TRIP_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,56}$")
+_VALID_RISK_STATES = {"GREEN", "AMBER", "RED"}
+_EMAIL_RE = re.compile(r"^[^@\s\r\n]+@[^@\s\r\n]+\.[^@\s\r\n]+$")
+_ALLOWED_ORIGINS = {
+    o.strip()
+    for o in os.getenv(
+        "ALLOWED_ORIGINS",
+        "https://main.d63d1fshq3nyp.amplifyapp.com,http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if o.strip()
+}
+_INTERNAL_RESCUE_FIELDS = {
+    "PK",
+    "SK",
+    "task_token",
+    "sfn_execution_arn",
+    "audio_s3_key_en",
+    "audio_s3_key_hi",
+    "ttl",
+}
 
 CORS_HEADERS = {
     "content-type": "application/json",
-    "access-control-allow-origin": "*",
     "access-control-allow-headers": "content-type,authorization",
     "access-control-allow-methods": "GET,POST,OPTIONS",
 }
@@ -77,10 +96,14 @@ def _get_cw_client(region: str = AWS_REGION) -> Any:
     return _CW_CLIENTS[region]
 
 
-def _resp(status: int, body: dict[str, Any]) -> dict[str, Any]:
+def _resp(status: int, body: dict[str, Any], origin: str | None = None) -> dict[str, Any]:
+    headers = dict(CORS_HEADERS)
+    if origin and origin in _ALLOWED_ORIGINS:
+        headers["access-control-allow-origin"] = origin
+        headers["vary"] = "Origin"
     return {
         "statusCode": status,
-        "headers": CORS_HEADERS,
+        "headers": headers,
         "body": json.dumps(body, default=str),
     }
 
@@ -93,11 +116,18 @@ def _parse_body(event: dict[str, Any]) -> dict[str, Any]:
         return raw
     if not isinstance(raw, str):
         raise _ValidationError("body", "request body must be a JSON object")
-    if len(raw) > 65536:
+    if event.get("isBase64Encoded"):
+        try:
+            raw_bytes = base64.b64decode(raw, validate=True)
+        except Exception as exc:
+            raise _ValidationError("body", "invalid base64 payload") from exc
+    else:
+        raw_bytes = raw.encode("utf-8")
+    if len(raw_bytes) > 65536:
         raise _ValidationError("body", "request body exceeds 64 KB limit")
     try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise _ValidationError("body", "invalid JSON payload") from exc
     if not isinstance(parsed, dict):
         raise _ValidationError("body", "request body must be a JSON object")
@@ -159,12 +189,26 @@ def _validate_ack_note(raw: Any) -> str | None:
 def _validate_email(raw: Any) -> str:
     if raw is None:
         return ""
-    email = str(raw).strip()
+    if not isinstance(raw, str):
+        raise _ValidationError("family_email", "must be a string")
+    email = raw.strip()
     if not email:
         return ""
-    if len(email) > 254 or "@" not in email or " " in email:
+    if len(email) > 254 or not _EMAIL_RE.match(email):
         raise _ValidationError("family_email", "must be a valid email address")
     return email
+
+
+def _sanitize_trip_for_public(trip: dict[str, Any]) -> dict[str, Any]:
+    out = dict(trip)
+    has_email = bool(out.pop("family_email", ""))
+    out["has_family_email"] = has_email
+    out.pop("PK", None)
+    out.pop("SK", None)
+    out.pop("GSI1PK", None)
+    out.pop("GSI1SK", None)
+    out.pop("ttl", None)
+    return out
 
 
 def _now_ist_hour() -> str:
@@ -190,15 +234,17 @@ def _emit_cloudwatch_metric(name: str, value: float = 1.0, dimensions: list[dict
 
 
 def _enrich_rescue(rescue: dict[str, Any]) -> dict[str, Any]:
-    out = dict(rescue)
-    out["audio_url_en"] = mint_presigned_audio_url(out.get("audio_s3_key_en"))
-    out["audio_url_hi"] = mint_presigned_audio_url(out.get("audio_s3_key_hi"))
-    out["ack_timeout_sec"] = int(out.get("ack_timeout_sec") or ACK_TIMEOUT_SEC)
+    out = {k: v for k, v in rescue.items() if k not in _INTERNAL_RESCUE_FIELDS}
+    out["audio_url_en"] = mint_presigned_audio_url(rescue.get("audio_s3_key_en"))
+    out["audio_url_hi"] = mint_presigned_audio_url(rescue.get("audio_s3_key_hi"))
+    out["ack_timeout_sec"] = int(rescue.get("ack_timeout_sec") or ACK_TIMEOUT_SEC)
     return out
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     request_id = getattr(context, "aws_request_id", None) or uuid.uuid4().hex[:12]
+    req_headers = {str(k).lower(): str(v) for k, v in (event.get("headers") or {}).items()}
+    req_origin = req_headers.get("origin")
     method = (
         event.get("requestContext", {}).get("http", {}).get("method")
         or event.get("httpMethod")
@@ -209,14 +255,17 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     if stage and stage != "$default" and path.startswith(f"/{stage}/"):
         path = path[len(stage) + 1 :]
     if method == "OPTIONS":
-        return _resp(200, {"ok": True})
+        return _resp(200, {"ok": True}, origin=req_origin)
 
     path_params = event.get("pathParameters") or {}
     trip_id = path_params.get("tripId")
 
+    def _reply(status: int, body: dict[str, Any]) -> dict[str, Any]:
+        return _resp(status, body, origin=req_origin)
+
     try:
         if method == "GET" and path == "/health":
-            return _resp(
+            return _reply(
                 200,
                 {
                     "ok": True,
@@ -250,7 +299,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             if "family_auto_notify" in body:
                 trip["family_auto_notify"] = _validate_bool(body, "family_auto_notify", False)
             saved = store.put_trip(trip)
-            return _resp(
+            return _reply(
                 201,
                 {
                     "tripId": new_id,
@@ -266,24 +315,40 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             body = _parse_body(event)
             corridors = load_corridors()
             corridor_id = _validate_corridor_id(body.get("corridor_id"))
-            hub_code = str(body.get("hub_code", "NDLS")).strip().upper()[:8]
-            hub_info = corridors["stations"].get(hub_code, corridors["stations"]["NDLS"])
-            mobility_label = str(body.get("mobility", "standard")).strip().lower()[:32]
+            hub_raw = body.get("hub_code")
+            hub_code = (str(hub_raw).strip().upper()[:8] if hub_raw is not None and str(hub_raw).strip() else "NDLS")
+            hub_info = corridors["stations"].get(hub_code)
+            if hub_info is None:
+                raise _ValidationError("hub_code", f"must be one of {sorted(corridors['stations'].keys())}")
+            mob_raw = body.get("mobility", "standard")
+            if isinstance(mob_raw, (int, float)) and not isinstance(mob_raw, bool):
+                mobility_mult = resolve_mobility_multiplier(mob_raw)
+                mobility_label = str(mob_raw)
+            elif mob_raw is None:
+                mobility_label = "standard"
+                mobility_mult = 1.0
+            else:
+                mobility_label = str(mob_raw).strip().lower()[:32]
+                mobility_mult = resolve_mobility_multiplier(mobility_label)
+            dest_raw = body.get("destination")
+            destination = (str(dest_raw).strip().upper()[:8] if dest_raw is not None and str(dest_raw).strip() else "DDN")
+            leg1_raw = body.get("leg1")
+            leg2_raw = body.get("leg2")
             layover_min = _bounded_float(body, "layover_min", 85.0, 15.0, 720.0)
             family_email = _validate_email(body.get("family_email"))
             new_id = f"trip-{uuid.uuid4().hex[:8]}"
             trip = {
                 "trip_id": new_id,
                 "corridor_id": corridor_id,
-                "leg1": str(body.get("leg1", "Leg 1 Express")).strip()[:120],
-                "leg2": str(body.get("leg2", "Leg 2 Express")).strip()[:120],
+                "leg1": (str(leg1_raw).strip()[:120] if isinstance(leg1_raw, str) and leg1_raw.strip() else "Leg 1 Express"),
+                "leg2": (str(leg2_raw).strip()[:120] if isinstance(leg2_raw, str) and leg2_raw.strip() else "Leg 2 Express"),
                 "hub_code": hub_code,
-                "destination": str(body.get("destination", "DDN")).strip().upper()[:8],
+                "destination": destination,
                 "layover_min": layover_min,
                 "station_base_transfer_min": float(hub_info["base_transfer_min"]),
                 "station_transfer_std_min": float(hub_info["transfer_std_min"]),
                 "mobility": mobility_label,
-                "mobility_multiplier": resolve_mobility_multiplier(mobility_label),
+                "mobility_multiplier": mobility_mult,
                 "family_email": family_email,
                 "privacy_quiet_mode": _validate_bool(body, "privacy_quiet_mode", True),
                 "family_auto_notify": _validate_bool(body, "family_auto_notify", False),
@@ -292,20 +357,20 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 "replay_cursor": 0,
             }
             saved = store.put_trip(trip)
-            return _resp(201, {"tripId": new_id, "channel": f"/trips/{new_id}", "trip": saved})
+            return _reply(201, {"tripId": new_id, "channel": f"/trips/{new_id}", "trip": _sanitize_trip_for_public(saved)})
 
         if trip_id and not _SAFE_TRIP_ID_RE.match(str(trip_id)):
-            return _resp(400, {"error": "INVALID_TRIP_ID"})
+            return _reply(400, {"error": "INVALID_TRIP_ID"})
 
         if method == "GET" and trip_id and path == f"/trips/{trip_id}":
             bundle = store.get_trip_bundle(trip_id)
             if not bundle:
-                return _resp(404, {"error": "trip_not_found"})
+                return _reply(404, {"error": "trip_not_found"})
             rescues = [_enrich_rescue(r) for r in bundle["rescues"]]
             pings = bundle["pings"]
             latest_ping = pings[-1] if pings else None
             resp_body: dict[str, Any] = {
-                "trip": bundle["trip"],
+                "trip": _sanitize_trip_for_public(bundle["trip"]),
                 "pings": pings,
                 "latest_rescue": rescues[0] if rescues else None,
                 "rescues": rescues,
@@ -323,12 +388,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     leg1_delay_min=float(latest_ping.get("reported_delay_min", 0.0)),
                     p_miss=float(latest_ping.get("risk", {}).get("p_miss", 0.0)),
                 )
-            return _resp(200, resp_body)
+            return _reply(200, resp_body)
 
         if method == "POST" and trip_id and path == f"/trips/{trip_id}/step":
             trip = store.get_trip(trip_id)
             if not trip:
-                return _resp(404, {"error": "trip_not_found"})
+                return _reply(404, {"error": "trip_not_found"})
             body = _parse_body(event)
             corridor_id = str(trip.get("corridor_id") or "BPL-NDLS-DDN")
             replay = load_replay(corridor_id)
@@ -344,7 +409,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 next_cursor = cursor
                 source_badge = "SIMULATED_PING"
             elif requested_step is not None:
-                step_num = int(_bounded_float(body, "checkpoint_step", 1.0, 1.0, float(len(checkpoints))))
+                step_float = _bounded_float(body, "checkpoint_step", 1.0, 1.0, float(len(checkpoints)))
+                if not step_float.is_integer():
+                    raise _ValidationError("checkpoint_step", "must be an integer")
+                step_num = int(step_float)
                 idx = step_num - 1
                 cp = checkpoints[idx]
                 next_cursor = idx + 1
@@ -464,13 +532,21 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
             saved_ping = store.put_ping(trip_id, ping)
-            store.update_trip_state(trip_id, hys["new_state"], replay_cursor=next_cursor)
 
             rescue_launched = False
             rescue_id = None
             if hys["trigger_rescue_workflow"] and STATE_MACHINE_ARN:
                 candidate_id = f"rsc-{uuid.uuid4().hex[:8]}"
                 if store.acquire_rescue_lock(trip_id, candidate_id):
+                    # Persist PLANNING record BEFORE launching SFN so SFN updates are never clobbered.
+                    store.put_rescue(
+                        trip_id,
+                        candidate_id,
+                        {
+                            "status": "PLANNING",
+                            "ack_timeout_sec": ACK_TIMEOUT_SEC,
+                        },
+                    )
                     try:
                         sfn = _get_sfn_client(AWS_REGION)
                         exec_resp = sfn.start_execution(
@@ -480,7 +556,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                                 {
                                     "tripId": trip_id,
                                     "rescueId": candidate_id,
-                                    "trip": trip,
+                                    "trip": {**trip, "linked_pnr": linked_pnr},
                                     "risk": {
                                         **risk,
                                         **hys,
@@ -492,22 +568,26 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                                 default=str,
                             ),
                         )
-                        store.put_rescue(
-                            trip_id,
-                            candidate_id,
-                            {
-                                "status": "PLANNING",
-                                "sfn_execution_arn": exec_resp["executionArn"],
-                                "ack_timeout_sec": ACK_TIMEOUT_SEC,
-                            },
-                        )
-                        rescue_launched = True
-                        rescue_id = candidate_id
                     except Exception:
-                        # Always release conditional lock so future rescues aren't permanently blocked.
+                        # Release conditional lock & restore prior risk_state so retry can launch rescue.
                         store.release_rescue_lock(trip_id)
+                        store.update_trip_state(trip_id, prev_state)
                         logger.exception("Failed to start rescue workflow for trip %s", trip_id)
                         raise
+                    try:
+                        store.update_rescue(
+                            trip_id,
+                            candidate_id,
+                            {"sfn_execution_arn": exec_resp["executionArn"]},
+                        )
+                    except Exception:
+                        # SFN is already running; do NOT release lock or duplicate execution could start.
+                        logger.exception("Started SFN but failed to store executionArn for %s/%s", trip_id, candidate_id)
+                    rescue_launched = True
+                    rescue_id = candidate_id
+                store.update_trip_state(trip_id, hys["new_state"], replay_cursor=next_cursor)
+            else:
+                store.update_trip_state(trip_id, hys["new_state"], replay_cursor=next_cursor)
 
             publish_trip_event(
                 trip_id,
@@ -522,7 +602,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     "tdr_advisory": tdr_advisory,
                 },
             )
-            return _resp(
+            return _reply(
                 200,
                 {
                     "tripId": trip_id,
@@ -538,7 +618,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         if method == "POST" and trip_id and path == f"/trips/{trip_id}/sweep":
             trip = store.get_trip(trip_id)
             if not trip:
-                return _resp(404, {"error": "trip_not_found"})
+                return _reply(404, {"error": "trip_not_found"})
             body = _parse_body(event)
             bundle = store.get_trip_bundle(trip_id) or {"pings": []}
             pings = bundle.get("pings") or []
@@ -576,9 +656,24 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             ticket_fare = _bounded_float(body, "ticket_fare_inr", 1450.0, 100.0, 50000.0)
             leg2_delay = _bounded_float(body, "leg2_delay_min", 0.0, 0.0, 720.0)
             fog_sev = _bounded_float(body, "corridor_fog_severity", ref_fog_sev, 0.0, 1.0)
-            if "visibility_m" in body:
+            if "corridor_fog_severity" not in body and body.get("visibility_m") is not None:
                 vis_m = _bounded_float(body, "visibility_m", 240.0, 0.0, 20000.0)
-                fog_sev = float(compute_fog_severity(vis_m, 6.0, 5.4, 4.0, 45)["severity"])
+                wmo_code = 45 if vis_m <= 1000.0 else 2
+                fog_sev = float(compute_fog_severity(vis_m, 6.0, 5.4, 4.0, wmo_code)["severity"])
+
+            focus_mob = trip.get("mobility_multiplier", trip.get("mobility", "elderly"))
+            swept_risk = compute_connection_risk(
+                scheduled_layover_min=layover_min,
+                reported_delay_min=delay_min,
+                telemetry_age_min=age_min,
+                remaining_distance_km=rem_km,
+                corridor_fog_severity=fog_sev,
+                station_base_transfer_min=float(trip.get("station_base_transfer_min", 18.0)),
+                station_transfer_std_min=float(trip.get("station_transfer_std_min", 6.0)),
+                mobility_multiplier=focus_mob,
+                leg2_expected_delay_min=leg2_delay,
+                fogpass_active=fogpass_active,
+            )
 
             matrix = risk_engine.compute_counterfactual_matrix(
                 scheduled_layover_min=layover_min,
@@ -590,15 +685,16 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 station_transfer_std_min=float(trip.get("station_transfer_std_min", 6.0)),
                 minutes_to_leg2_cutoff=cutoff_min,
                 fogpass_active=fogpass_active,
+                focus_mobility=focus_mob,
             )
             tdr = risk_engine.compute_tdr_advisory(
                 linked_pnr=linked_pnr,
                 leg1_delay_min=delay_min,
-                p_miss=ref_p_miss,
+                p_miss=float(swept_risk["p_miss"]),
                 ticket_fare_inr=ticket_fare,
                 leg2_delay_min=leg2_delay,
             )
-            return _resp(
+            return _reply(
                 200,
                 {
                     "tripId": trip_id,
@@ -618,10 +714,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
         if method == "GET" and trip_id and path == f"/trips/{trip_id}/policy-matrix":
             if not store.get_trip(trip_id):
-                return _resp(404, {"error": "trip_not_found"})
+                return _reply(404, {"error": "trip_not_found"})
             matrix = policy_guard.simulate_policy_matrix(trip_id=trip_id)
             fail_closed = matrix.get("fail_closed_probe") or policy_guard.probe_fail_closed(trip_id=trip_id)
-            return _resp(
+            return _reply(
                 200,
                 {
                     "tripId": trip_id,
@@ -635,40 +731,45 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             actor = str(body.get("actor", "passenger")).strip().lower()
             if actor not in _VALID_ACTORS:
                 raise _ValidationError("actor", f"must be one of {list(_VALID_ACTORS)}")
-            selected_option = str(body.get("selected_option_id", "ALT-TRAIN-12401")).strip()[:64]
-            if not selected_option:
-                raise _ValidationError("selected_option_id", "cannot be empty")
+            raw_opt = body.get("selected_option_id")
+            selected_option = (str(raw_opt).strip()[:64] if raw_opt is not None and str(raw_opt).strip() else "ACK-ONLY")
             ack_note = _validate_ack_note(body.get("ack_note"))
 
             trip = store.get_trip(trip_id)
             if not trip:
-                return _resp(404, {"error": "trip_not_found"})
+                return _reply(404, {"error": "trip_not_found"})
             rescue_id = body.get("rescue_id") or trip.get("active_rescue_id")
             if not rescue_id:
                 bundle = store.get_trip_bundle(trip_id)
                 rescue_id = bundle["rescues"][0]["rescue_id"] if bundle and bundle["rescues"] else None
             if not rescue_id:
-                return _resp(404, {"error": "no_active_rescue"})
+                return _reply(404, {"error": "no_active_rescue"})
 
             rescue = store.get_rescue(trip_id, str(rescue_id))
             if not rescue:
-                return _resp(404, {"error": "rescue_not_found"})
+                return _reply(404, {"error": "rescue_not_found"})
 
             status = str(rescue.get("status", ""))
             if status in ("ACKED", "CLOSED"):
-                return _resp(
+                return _reply(
                     409,
                     {"error": "RESCUE_ALREADY_ACKNOWLEDGED", "status": status, "rescueId": str(rescue_id)},
                 )
 
+            if status == "FAILSAFE":
+                return _reply(
+                    409,
+                    {"error": "RESCUE_FAILSAFE", "status": status, "rescueId": str(rescue_id)},
+                )
+
             if status in ("CEDAR_DENIED", "ESCALATION_DENIED"):
-                return _resp(
+                return _reply(
                     409,
                     {"error": "RESCUE_CEDAR_DENIED", "status": status, "rescueId": str(rescue_id)},
                 )
             task_token = rescue.get("task_token")
             if status in ("PLANNING", "PLAN_READY") or not task_token:
-                return _resp(
+                return _reply(
                     409,
                     {
                         "error": "RESCUE_NOT_READY_FOR_ACK",
@@ -676,6 +777,19 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                         "rescueId": str(rescue_id),
                     },
                 )
+            if actor == "family" and status != "ESCALATED" and not bool(trip.get("family_auto_notify", False)):
+                return _reply(
+                    409,
+                    {
+                        "error": "FAMILY_ACK_BEFORE_ESCALATION",
+                        "status": status,
+                        "rescueId": str(rescue_id),
+                    },
+                )
+            ranked = (rescue.get("plan_json") or {}).get("ranked_options") or []
+            allowed_opt_ids = {str(o.get("id", "")) for o in ranked if isinstance(o, dict)} | {"ACK-ONLY"}
+            if ranked and selected_option not in allowed_opt_ids:
+                raise _ValidationError("selected_option_id", "must match a ranked option or ACK-ONLY")
 
             acked_at = datetime.now(timezone.utc).isoformat()
             sfn_payload: dict[str, Any] = {
@@ -697,7 +811,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             except ClientError as exc:
                 err_code = exc.response.get("Error", {}).get("Code", "")
                 if err_code in ("TaskTimedOut", "InvalidToken"):
-                    return _resp(
+                    return _reply(
                         409,
                         {"error": "TASK_TOKEN_EXPIRED_OR_INVALID", "code": err_code, "rescueId": str(rescue_id)},
                     )
@@ -711,7 +825,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             }
             if ack_note:
                 updates["ack_note"] = ack_note
-            store.update_rescue(trip_id, str(rescue_id), updates, clear_task_token=True)
+            store.update_rescue(
+                trip_id,
+                str(rescue_id),
+                updates,
+                clear_task_token=True,
+                allowed_statuses=("OPEN", "ESCALATED"),
+            )
 
             evt_payload: dict[str, Any] = {
                 "event_type": "RESCUE_ACKED",
@@ -726,7 +846,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 evt_payload["ack_note"] = ack_note
             publish_trip_event(trip_id, evt_payload)
 
-            return _resp(
+            return _reply(
                 200,
                 {
                     "ok": True,
@@ -743,7 +863,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             body = _parse_body(event)
             trip = store.get_trip(trip_id)
             if not trip:
-                return _resp(404, {"error": "trip_not_found"})
+                return _reply(404, {"error": "trip_not_found"})
             privacy_quiet = _validate_bool(
                 body, "privacy_quiet_mode", bool(trip.get("privacy_quiet_mode", True))
             )
@@ -800,7 +920,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     "contract_active": True,
                 },
             )
-            return _resp(
+            return _reply(
                 200,
                 {
                     "ok": True,
@@ -825,9 +945,11 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             timed_out = _validate_bool(body, "passenger_ack_timed_out", False)
             trip = store.get_trip(trip_id)
             if not trip:
-                return _resp(404, {"error": "trip_not_found"})
+                return _reply(404, {"error": "trip_not_found"})
 
-            risk_state = str(body.get("risk_state") or trip.get("risk_state", "GREEN")).upper()
+            risk_state = str(body.get("risk_state") or trip.get("risk_state", "GREEN")).strip().upper()
+            if risk_state not in _VALID_RISK_STATES:
+                raise _ValidationError("risk_state", f"must be one of {sorted(_VALID_RISK_STATES)}")
             probe_type = action_name
             cedar_action = f'Action::"{action_name}"'
 
@@ -888,11 +1010,6 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     "context_snapshot": ctx_snap,
                 },
             )
-            _emit_cloudwatch_metric(
-                "CedarDecision",
-                1.0,
-                [{"Name": "Decision", "Value": decision["decision"]}],
-            )
             publish_trip_event(
                 trip_id,
                 {
@@ -901,11 +1018,11 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     "audit": audit_row,
                 },
             )
-            return _resp(200, {"decision": decision, "audit": audit_row, "probe_type": probe_type})
+            return _reply(200, {"decision": decision, "audit": audit_row, "probe_type": probe_type})
 
-        return _resp(404, {"error": "route_not_found", "method": method, "path": path})
+        return _reply(404, {"error": "route_not_found", "method": method, "path": path})
     except _ValidationError as exc:
-        return _resp(400, {"error": "INVALID_INPUT", "field": exc.field, "detail": exc.detail})
+        return _reply(400, {"error": "INVALID_INPUT", "field": exc.field, "detail": exc.detail})
     except Exception:
         logger.exception("Unhandled API error request_id=%s method=%s path=%s", request_id, method, path)
-        return _resp(500, {"error": "INTERNAL_ERROR", "request_id": request_id})
+        return _reply(500, {"error": "INTERNAL_ERROR", "request_id": request_id})

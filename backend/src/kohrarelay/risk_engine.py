@@ -379,7 +379,26 @@ def _parse_hhmm_from_iso(observed_hour_ist: str | None) -> tuple[int, int] | Non
     if not observed_hour_ist or not isinstance(observed_hour_ist, str):
         return None
     text = observed_hour_ist.strip()
-    time_part = text.split("T", 1)[1] if "T" in text else text
+    tz_shift_min = 0
+    if "T" in text:
+        time_part = text.split("T", 1)[1]
+        if time_part.endswith("Z"):
+            tz_shift_min = 330
+            time_part = time_part[:-1]
+        elif "+" in time_part or "-" in time_part:
+            sep = "+" if "+" in time_part else "-"
+            main_t, off = time_part.rsplit(sep, 1)
+            off_parts = off.split(":")
+            if len(off_parts) >= 2:
+                try:
+                    sign = 1 if sep == "+" else -1
+                    off_min = sign * (int(off_parts[0][:2]) * 60 + int(off_parts[1][:2]))
+                    tz_shift_min = 330 - off_min
+                    time_part = main_t
+                except ValueError:
+                    pass
+    else:
+        time_part = text
     parts = time_part.split(":")
     if len(parts) < 2:
         return None
@@ -389,6 +408,9 @@ def _parse_hhmm_from_iso(observed_hour_ist: str | None) -> tuple[int, int] | Non
     except ValueError:
         return None
     if 0 <= hh < 24 and 0 <= mm < 60:
+        if tz_shift_min:
+            shifted = (hh * 60 + mm + tz_shift_min) % 1440
+            return divmod(shifted, 60)
         return hh, mm
     return None
 
@@ -461,13 +483,14 @@ def evaluate_alternate_feasibility(
     margin_std_min: float,
     hub_code: str,
     mobility_multiplier: float,
+    base_transfer_min: float = 18.0,
 ) -> list[dict]:
     """Return copies of alternate options enriched with feasibility, buffer_min, and gate_hint."""
     margin_mu = _require_finite(expected_margin_min, "expected_margin_min")
     margin_std = max(5.0, _require_finite(margin_std_min, "margin_std_min"))
     mob = resolve_mobility_multiplier(mobility_multiplier)
     hub = str(hub_code or "NDLS").strip().upper()
-    baseline_transfer = 18.0 * mob
+    baseline_transfer = max(0.0, _require_finite(base_transfer_min, "base_transfer_min")) * mob
 
     enriched: list[dict] = []
     for opt in options:

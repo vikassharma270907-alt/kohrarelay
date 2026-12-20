@@ -160,6 +160,7 @@ class DynamoStore:
         self._table.update_item(
             Key={"PK": f"TRIP#{trip_id}", "SK": "META"},
             UpdateExpression=" ".join(expr_parts),
+            ConditionExpression="attribute_exists(PK)",
             ExpressionAttributeNames=names,
             ExpressionAttributeValues=vals,
         )
@@ -196,7 +197,7 @@ class DynamoStore:
             self._table.update_item(
                 Key={"PK": f"TRIP#{trip_id}", "SK": "META"},
                 UpdateExpression="SET active_rescue_id = :r, risk_state = :s, updated_at = :u",
-                ConditionExpression="attribute_not_exists(active_rescue_id)",
+                ConditionExpression="attribute_exists(PK) AND attribute_not_exists(active_rescue_id)",
                 ExpressionAttributeValues={
                     ":r": rescue_id,
                     ":s": "RED",
@@ -224,13 +225,14 @@ class DynamoStore:
         )
 
     def put_ping(self, trip_id: str, ping: dict[str, Any]) -> dict[str, Any]:
-        ts = ping.get("timestamp") or _now_iso()
+        ts = _now_iso()
+        short_id = uuid.uuid4().hex[:6]
         item = {
             **ping,
-            "timestamp": ts,
+            "timestamp": ping.get("timestamp") or ts,
             "ttl": _ttl_epoch(),
             "PK": f"TRIP#{trip_id}",
-            "SK": f"PING#{ts}",
+            "SK": f"PING#{ts}#{short_id}",
         }
         self._table.put_item(Item=_to_dynamo(item))
         return _from_dynamo(item)
@@ -254,7 +256,8 @@ class DynamoStore:
         rescue_id: str,
         updates: dict[str, Any],
         clear_task_token: bool = False,
-    ) -> None:
+        allowed_statuses: tuple[str, ...] | None = None,
+    ) -> bool:
         names: dict[str, str] = {}
         vals: dict[str, Any] = {}
         sets: list[str] = []
@@ -273,7 +276,7 @@ class DynamoStore:
             names["#tok"] = "task_token"
             removes.append("#tok")
         if not sets and not removes:
-            return
+            return False
         expr_parts: list[str] = []
         if sets:
             expr_parts.append("SET " + ", ".join(sets))
@@ -284,9 +287,30 @@ class DynamoStore:
             "UpdateExpression": " ".join(expr_parts),
             "ExpressionAttributeNames": names,
         }
+        cond_parts = ["attribute_exists(PK)"]
+        if allowed_statuses:
+            names["#cond_status"] = "status"
+            status_placeholders = []
+            for s_idx, st_val in enumerate(allowed_statuses):
+                ph = f":cs{s_idx}"
+                vals[ph] = st_val
+                status_placeholders.append(ph)
+            cond_parts.append(f"#cond_status IN ({', '.join(status_placeholders)})")
+        kwargs["ConditionExpression"] = " AND ".join(cond_parts)
         if vals:
             kwargs["ExpressionAttributeValues"] = vals
-        self._table.update_item(**kwargs)
+        if not allowed_statuses:
+            self._table.update_item(**kwargs)
+            return True
+        from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+
+        try:
+            self._table.update_item(**kwargs)
+            return True
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
 
     def get_rescue(self, trip_id: str, rescue_id: str) -> dict[str, Any] | None:
         resp = self._table.get_item(Key={"PK": f"TRIP#{trip_id}", "SK": f"RESCUE#{rescue_id}"})

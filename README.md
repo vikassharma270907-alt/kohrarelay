@@ -4,7 +4,7 @@
 > **Live App (Zero Login):** **https://main.d63d1fshq3nyp.amplifyapp.com** · **Region:** `ap-south-1` (Mumbai) · **Idle Cost:** `$0.00/month`  
 > **Live API:** `https://2b1t6y82pf.execute-api.ap-south-1.amazonaws.com` · **Corridors:** `BPL → NDLS → DDN` & `CNB → NDLS → UMB`
 
-[![Pure Core Tests](https://img.shields.io/badge/pytest-52%2F52%20passing-10b981)](#4-local-quickstart--verification)
+[![Pure Core Tests](https://img.shields.io/badge/pytest-53%2F53%20passing-10b981)](#4-local-quickstart--verification)
 [![Backtest FNR](https://img.shields.io/badge/false--clear%20rate-18.8%25%20vs%2081.2%25-2563eb)](EVALUATION.md)
 [![AWS Region](https://img.shields.io/badge/AWS-ap--south--1%20Mumbai-2563eb)](ARCHITECTURE.md)
 [![Cedar Guard](https://img.shields.io/badge/AWS%20Cedar-fail--closed%206%20rules-dc2626)](ARCHITECTURE.md#2-model-proposes-code-decides--6-rule-fail-closed-cedar-boundary)
@@ -76,7 +76,7 @@ Full Mermaid diagram, 10 forensic audit fixes (Before → After), 6-pillar Well-
 
 ## 4. Local Quickstart & Verification
 
-### Pure Core, Cedar, Telemetry & Handler Tests (`52/52 passing`, Zero AWS Account Needed)
+### Pure Core, Cedar, Telemetry & Handler Tests (`53/53 passing`, Zero AWS Account Needed)
 ```bash
 py -3.12 -m venv backend/.venv
 backend/.venv/Scripts/python.exe -m pip install -r backend/requirements-dev.txt "cedarpy>=4.12.2"
